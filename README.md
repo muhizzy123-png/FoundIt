@@ -42,11 +42,11 @@ Client -> Lambda Function URL -> Lambda (LabRole) -> DynamoDB -> response JSON
 
 | Method | Path | Deskripsi |
 |---|---|---|
-| POST | `/items` | Buat laporan baru |
+| POST | `/items` | Buat laporan baru (respons memuat `ownerToken`, hanya sekali) |
 | GET | `/items` | Daftar semua barang (opsional `?status=open`) |
 | GET | `/items/{id}` | Detail satu barang |
-| PUT | `/items/{id}` | Update data / ubah status |
-| DELETE | `/items/{id}` | Hapus laporan |
+| PUT | `/items/{id}` | Update data / ubah status (perlu header `X-Owner-Token`) |
+| DELETE | `/items/{id}` | Hapus laporan (perlu header `X-Owner-Token`) |
 
 Tambahan: `GET /health` untuk uji koneksi Lambda ke DynamoDB, dan filter `?status=open|claimed` serta `?type=lost|found` pada `GET /items`.
 
@@ -56,15 +56,29 @@ Aturan input:
 - Batas panjang: `title` 100, `contact` 100, `location` 200, `description` 500 karakter.
 - `PUT` bersifat partial update. `itemId`, `createdAt`, dan `updatedAt` diatur server dan tidak dapat diubah.
 
-Kode status: `200` (OK), `201` (dibuat), `400` (input tidak valid), `404` (tidak ditemukan), `405` (method tidak diizinkan), `413` (body terlalu besar), `500` (error server).
+Kode status: `200` (OK), `201` (dibuat), `400` (input tidak valid), `401` (token tidak dikirim), `403` (token salah), `404` (tidak ditemukan), `405` (method tidak diizinkan), `413` (body terlalu besar), `500` (error server).
 
-Contoh request:
+### Otorisasi (owner token)
+Membaca data bersifat publik. Mengubah atau menghapus dibatasi ke pembuat laporan:
+
+1. `POST /items` mengembalikan field `ownerToken` **satu kali saja**. Server hanya menyimpan hash SHA-256 token itu, dan hash tidak pernah dikembalikan oleh endpoint mana pun.
+2. `PUT` dan `DELETE` wajib mengirim header `X-Owner-Token: <token>`. Tanpa header: `401`. Token salah atau milik laporan lain: `403`.
+3. Token yang hilang tidak dapat dipulihkan (laporan hanya bisa dihapus oleh moderator).
+4. Moderasi (opsional): jika Lambda di-deploy dengan `ADMIN_KEY`, request dengan header `X-Admin-Key: <ADMIN_KEY>` boleh mengubah atau menghapus laporan apa pun.
 
 ```bash
+# buat laporan, simpan ownerToken dari respons
 curl -X POST https://<function-url-id>.lambda-url.us-east-1.on.aws/items \
   -H "Content-Type: application/json" \
   -d '{"title":"Dompet hitam","type":"lost","location":"Gedung C","contact":"08xx"}'
+
+# tandai sudah diklaim (perlu token)
+curl -X PUT https://<function-url-id>.lambda-url.us-east-1.on.aws/items/<itemId> \
+  -H "Content-Type: application/json" -H "X-Owner-Token: <ownerToken>" \
+  -d '{"status":"claimed"}'
 ```
+
+CORS untuk klien browser dikonfigurasi pada Function URL oleh `scripts/deploy.sh` (header yang diizinkan: `content-type`, `x-owner-token`, `x-admin-key`).
 
 ## 5. Security & IAM
 - Lambda memakai `LabRole` (Learner Lab tidak mengizinkan pembuatan role baru).
@@ -72,7 +86,8 @@ curl -X POST https://<function-url-id>.lambda-url.us-east-1.on.aws/items \
 - Tabel DynamoDB tidak diekspos langsung, akses hanya lewat Lambda dengan LabRole.
 - Tidak ada credential di dalam repo.
 - API Gateway tidak tersedia di Learner Lab (ditolak `apigateway:POST`), sehingga Lambda Function URL dipakai sebagai entry point.
-- Function URL bersifat publik (`AuthType NONE`), sehingga validasi input di Lambda menjadi penjaga utama.
+- Function URL bersifat publik (`AuthType NONE`), sehingga validasi input dan owner token di Lambda menjadi penjaga utama (lihat bagian Otorisasi).
+- `ADMIN_KEY` (opsional) disimpan sebagai environment variable Lambda, tidak pernah di repository. Isi lewat `ADMIN_KEY=<nilai> bash scripts/deploy.sh`; deploy tanpa nilai itu menonaktifkan moderasi.
 
 ## 6. Struktur Repository
 
@@ -84,6 +99,7 @@ kampus-lostfound-aws/
     aws/
       credentials.example
       config.example
+    env.example
   docs/
     architecture.svg
     architecture.drawio
@@ -96,6 +112,11 @@ kampus-lostfound-aws/
   scripts/
     deploy.sh
     test_api.sh
+    load_env.sh
+  frontend/                 aplikasi web FoundIt (React + Vite + TypeScript + Tailwind)
+    src/
+    dev/                    API tiruan lokal untuk pengembangan tanpa AWS
+    env.example
   screenshots/
 ```
 
@@ -114,6 +135,8 @@ bash scripts/deploy.sh
 ```
 
 Skrip memakai dua profile AWS CLI: `default` (credential Learner Lab, untuk Lambda dan Function URL) dan `iam` (IAM user, untuk membuat tabel DynamoDB). Nama profile dapat diubah lewat `LAMBDA_PROFILE` dan `DDB_PROFILE`. Credential disimpan di luar repository (`~/.aws/credentials`). Contoh format file ada di `config/aws/credentials.example` dan `config/aws/config.example` (hanya placeholder: salin ke `~/.aws/`, hapus `.example`, lalu isi dengan credential sendiri).
+
+Pengaturan opsional seperti `ADMIN_KEY` dapat ditulis di file `.env` di root repository (contoh: `config/env.example`). File itu diabaikan git dan dibaca otomatis oleh `deploy.sh` dan `test_api.sh` (hanya dibaca, tidak dijalankan, dan hanya kunci yang dikenal). Nilai yang sudah di-set di shell lebih diutamakan daripada isi `.env`.
 
 Uji seluruh endpoint CRUD (membuat satu item sementara lalu menghapusnya):
 
@@ -151,7 +174,27 @@ Rantai yang terbukti: Client -> Lambda Function URL -> Lambda (LabRole) -> Dynam
 - [x] Function URL aktif dan routing pertama (`GET /health`)
 - [x] CRUD lengkap (create, list, get, update, delete) dan lulus uji end-to-end
 
-## 10. Catatan & Keterbatasan
+## 10. Frontend (aplikasi web FoundIt)
+
+Aplikasi web satu halaman (React + Vite + TypeScript + Tailwind) di folder `frontend/` yang memanggil API di atas langsung dari browser.
+
+Fitur: daftar laporan dengan pencarian, filter jenis (hilang/ditemukan) dan status, detail laporan, form lapor barang, serta mengubah, menandai sudah diklaim, dan menghapus laporan milik sendiri. Pembuat laporan menerima `ownerToken` sekali saja; token disimpan otomatis di `localStorage` browser dan dipakai untuk aksi ubah atau hapus. Laporan yang dibuat di browser lain dapat dikelola dengan menempelkan token lewat tombol "Saya pembuat laporan ini".
+
+Menjalankan (perlu Node.js 20 atau lebih baru):
+
+```bash
+cd frontend
+npm install
+npm run dev        # http://localhost:5173, membaca alamat API dari frontend/.env.local
+```
+
+- `bash scripts/deploy.sh` menulis `frontend/.env.local` (berisi `VITE_API_URL=<Function URL>`) secara otomatis. File itu diabaikan git. Contoh isinya ada di `frontend/env.example`.
+- `npm run dev:mock` menjalankan API tiruan di memori beserta server Vite, untuk mencoba aplikasi tanpa AWS (laporan contoh sudah terisi; token contoh `demo-token-123` untuk laporan "Dompet hitam").
+- `npm test` menjalankan uji unit, dan `npm run build` memeriksa tipe lalu membuat versi produksi di `frontend/dist`.
+
+Catatan: frontend belum di-host di AWS (hanya dijalankan lokal). CORS di Function URL saat ini mengizinkan semua origin untuk keperluan pengembangan.
+
+## 11. Catatan & Keterbatasan
 - Memakai AWS Learner Lab, sehingga resource mengikuti batas sesi lab.
 - Region: us-east-1.
 - Filter data (`?status=open`) dilakukan di Lambda setelah `Scan`, sehingga cocok untuk skala kecil.
