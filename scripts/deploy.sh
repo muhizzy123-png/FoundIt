@@ -15,7 +15,18 @@
 #
 # Override with env vars if your profile names differ:
 #   LAMBDA_PROFILE=default  DDB_PROFILE=iam  bash scripts/deploy.sh
+#
+# Settings can also live in a git-ignored .env file in the repo root (see config/env.example):
+#   ADMIN_KEY=<16+ characters>   enables moderation via the X-Admin-Key header
+# A variable set in the shell wins over the same key in .env.
 set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+# Reads ADMIN_KEY (and a few other settings) from the git-ignored .env file if it exists.
+# shellcheck source=scripts/load_env.sh
+source "$ROOT/scripts/load_env.sh"
 
 REGION="${AWS_REGION:-us-east-1}"
 LAMBDA_PROFILE="${LAMBDA_PROFILE:-default}"
@@ -24,9 +35,6 @@ TABLE="${TABLE_NAME:-LostFoundItems}"
 FUNCTION="${FUNCTION_NAME:-LostFoundHandler}"
 ROLE_NAME="LabRole"          # Learner Lab: IAM roles cannot be created, LabRole is used
 RUNTIME="python3.12"
-
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-cd "$ROOT"
 
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -41,6 +49,24 @@ for candidate in python python3 py; do
 done
 [[ -n "$PY" ]] || fail "python not found (needed to zip lambda/handler.py)"
 [[ -f lambda/handler.py ]] || fail "lambda/handler.py not found (run from the repo)"
+
+# --- optional moderation key ---------------------------------------------------------------------
+# A request with header X-Admin-Key equal to ADMIN_KEY may edit or delete any item (see README).
+# Allowed characters: letters, digits, - and _ (16+ characters). Keep the value out of the repo.
+# NOTE: each deploy replaces the Lambda environment, so deploying without ADMIN_KEY set
+#       turns moderation off.
+ADMIN_KEY="${ADMIN_KEY:-}"
+if [[ -n "$ADMIN_KEY" && ! "$ADMIN_KEY" =~ ^[A-Za-z0-9_-]{16,}$ ]]; then
+  fail "ADMIN_KEY must be 16+ characters of letters, digits, - or _"
+fi
+ENV_ARG="Variables={TABLE_NAME=$TABLE}"
+if [[ -n "$ADMIN_KEY" ]]; then
+  ENV_ARG="Variables={TABLE_NAME=$TABLE,ADMIN_KEY=$ADMIN_KEY}"
+fi
+
+# CORS for browser clients, answered by the Function URL itself (the handler adds no CORS headers).
+# Tighten AllowOrigins to the frontend's origin once it is hosted.
+CORS_ARG="AllowOrigins=*,AllowMethods=GET,POST,PUT,DELETE,AllowHeaders=content-type,x-owner-token,x-admin-key,MaxAge=3600"
 
 # --- 1. credentials ---------------------------------------------------------------------------
 step "Checking credentials"
@@ -75,7 +101,7 @@ if lam lambda get-function --function-name "$FUNCTION" >/dev/null 2>&1; then
   lam lambda update-function-code --function-name "$FUNCTION" --zip-file fileb://fn.zip >/dev/null
   lam lambda wait function-updated --function-name "$FUNCTION"
   lam lambda update-function-configuration --function-name "$FUNCTION" \
-    --environment "Variables={TABLE_NAME=$TABLE}" >/dev/null
+    --environment "$ENV_ARG" >/dev/null
   lam lambda wait function-updated --function-name "$FUNCTION"
   echo "function updated"
 else
@@ -85,7 +111,7 @@ else
     --handler handler.lambda_handler \
     --role "$ROLE_ARN" \
     --timeout 10 \
-    --environment "Variables={TABLE_NAME=$TABLE}" \
+    --environment "$ENV_ARG" \
     --zip-file fileb://fn.zip >/dev/null
   lam lambda wait function-active-v2 --function-name "$FUNCTION" 2>/dev/null \
     || lam lambda wait function-active --function-name "$FUNCTION"
@@ -96,10 +122,16 @@ rm -f fn.zip
 # --- 4. Function URL (public, AuthType NONE) ----------------------------------------------------
 step "Function URL"
 if ! lam lambda get-function-url-config --function-name "$FUNCTION" >/dev/null 2>&1; then
-  lam lambda create-function-url-config --function-name "$FUNCTION" --auth-type NONE >/dev/null
+  lam lambda create-function-url-config --function-name "$FUNCTION" --auth-type NONE \
+    --cors "$CORS_ARG" >/dev/null
   echo "function url created"
 else
-  echo "function url exists"
+  lam lambda update-function-url-config --function-name "$FUNCTION" --auth-type NONE \
+    --cors "$CORS_ARG" >/dev/null
+  echo "function url exists (CORS updated)"
+fi
+if [[ -z "$ADMIN_KEY" ]]; then
+  echo "note: ADMIN_KEY not set, moderation (X-Admin-Key) is disabled"
 fi
 
 # The two permissions that make the URL callable without credentials.
@@ -121,6 +153,12 @@ add_permission --statement-id FunctionURLAllowPublicInvoke \
 
 URL="$(lam lambda get-function-url-config --function-name "$FUNCTION" --query FunctionUrl --output text)"
 URL="${URL%/}"
+
+# Point the frontend (frontend/.env.local, git-ignored) at the deployed API.
+if [[ -d frontend ]]; then
+  printf 'VITE_API_URL=%s\n' "$URL" > frontend/.env.local
+  echo "wrote frontend/.env.local"
+fi
 
 # --- 5. health check ----------------------------------------------------------------------------
 step "Health check"
