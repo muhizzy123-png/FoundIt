@@ -2,15 +2,32 @@
 
 Routes (payload format 2.0 from a Function URL):
     GET    /health        connectivity check (Lambda -> DynamoDB)
-    POST   /items         create an item
+    POST   /items         create an item  (returns a one-time ownerToken)
     GET    /items         list items (optional ?status= and ?type=)
     GET    /items/{id}    get one item
-    PUT    /items/{id}    partial update
-    DELETE /items/{id}    delete
+    PUT    /items/{id}    partial update   (needs X-Owner-Token)
+    DELETE /items/{id}    delete           (needs X-Owner-Token)
+
+Authorization model
+    Reading is public. Whoever creates an item receives an ownerToken ONCE in the
+    POST response; only its SHA-256 hash is stored. PUT and DELETE require that token
+    in the X-Owner-Token header. If the ADMIN_KEY environment variable is set, a request
+    carrying the same value in X-Admin-Key may modify or delete any item (moderation).
+    The token hash is never returned by any endpoint.
+
+Expiry (failsafe for lost tokens)
+    Every item gets an expiresAt timestamp (epoch seconds) TTL_DAYS days ahead (default 90,
+    0 disables). Creating or updating an item pushes it forward. DynamoDB's TTL feature deletes
+    expired items in the background (usually within a couple of days), so the API also hides
+    items that are past expiresAt. expiresAt is internal and never returned.
 """
 import base64
+import hashlib
+import hmac
 import json
 import os
+import secrets
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -18,11 +35,23 @@ import boto3
 from botocore.exceptions import ClientError
 
 TABLE_NAME = os.environ.get("TABLE_NAME", "LostFoundItems")
+ADMIN_KEY = os.environ.get("ADMIN_KEY", "")
 table = boto3.resource("dynamodb").Table(TABLE_NAME)
+
+
+def _ttl_days():
+    try:
+        return max(0, int(os.environ.get("TTL_DAYS", "90")))
+    except ValueError:
+        return 90
+
+
+TTL_DAYS = _ttl_days()  # 0 turns expiry off
 
 TYPES = {"lost", "found"}
 STATUSES = {"open", "claimed"}
 MAX_BODY_BYTES = 10_000
+HIDDEN_FIELDS = {"ownerTokenHash", "expiresAt"}
 
 # field -> (max length, required on create)
 FIELDS = {
@@ -33,7 +62,7 @@ FIELDS = {
     "description": (500, False),
     "status": (None, False),
 }
-UPDATABLE = set(FIELDS)  # itemId, createdAt and updatedAt are server-controlled
+UPDATABLE = set(FIELDS)  # itemId, createdAt, updatedAt and the token are server-controlled
 
 
 class ApiError(Exception):
@@ -61,6 +90,62 @@ def valid_id(value):
     except (ValueError, AttributeError):
         return False
 
+
+def public(item):
+    """An item as returned to clients: never includes the owner token hash."""
+    return {k: v for k, v in item.items() if k not in HIDDEN_FIELDS}
+
+
+# --- expiry ----------------------------------------------------------------------------------
+
+def new_expiry():
+    """expiresAt value for an item touched now, or None when expiry is disabled."""
+    return int(time.time()) + TTL_DAYS * 86400 if TTL_DAYS else None
+
+
+def is_expired(item):
+    """True once expiresAt has passed (DynamoDB may take a while to delete the item itself)."""
+    expires = item.get("expiresAt")
+    return expires is not None and int(expires) <= time.time()
+
+
+# --- authorization ----------------------------------------------------------------------------
+
+def hash_token(token):
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def header(event, name):
+    # Function URLs lowercase header names.
+    return ((event.get("headers") or {}).get(name.lower()) or "").strip()
+
+
+def safe_equal(a, b):
+    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+
+def authorize(event, item):
+    """Allow the request if it carries the admin key or the item's owner token."""
+    admin = header(event, "x-admin-key")
+    if ADMIN_KEY and admin and safe_equal(admin, ADMIN_KEY):
+        return
+    token = header(event, "x-owner-token")
+    if not token:
+        raise ApiError(401, "owner token required (X-Owner-Token header)")
+    stored = item.get("ownerTokenHash", "")
+    if not stored or not safe_equal(hash_token(token), stored):
+        raise ApiError(403, "invalid owner token")
+
+
+def load_item(item_id):
+    """Fetch an item or raise 404 (an invalid id is treated as not found)."""
+    item = table.get_item(Key={"itemId": item_id}).get("Item") if valid_id(item_id) else None
+    if not item or is_expired(item):
+        raise ApiError(404, "item not found")
+    return item
+
+
+# --- input handling ---------------------------------------------------------------------------
 
 def parse_body(event):
     raw = event.get("body")
@@ -118,7 +203,7 @@ def validate(data, creating):
     return clean
 
 
-# --- operations ---------------------------------------------------------------------------
+# --- operations -------------------------------------------------------------------------------
 
 def health():
     try:
@@ -132,6 +217,7 @@ def health():
 def create_item(event):
     fields = validate(parse_body(event), creating=True)
     now = utc_now()
+    token = secrets.token_urlsafe(32)
     item = {
         "itemId": str(uuid.uuid4()),
         "description": "",
@@ -139,9 +225,14 @@ def create_item(event):
         **fields,
         "createdAt": now,
         "updatedAt": now,
+        "ownerTokenHash": hash_token(token),
     }
+    expires = new_expiry()
+    if expires is not None:
+        item["expiresAt"] = expires
     table.put_item(Item=item, ConditionExpression="attribute_not_exists(itemId)")
-    return respond(201, item)
+    # The token is shown exactly once, here. Only its hash is stored.
+    return respond(201, {**public(item), "ownerToken": token})
 
 
 def list_items(event):
@@ -160,26 +251,27 @@ def list_items(event):
             break
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
 
+    items = [i for i in items if not is_expired(i)]
     if status:
         items = [i for i in items if i.get("status") == status]
     if type_:
         items = [i for i in items if i.get("type") == type_]
     items.sort(key=lambda i: i.get("createdAt", ""), reverse=True)
-    return respond(200, {"count": len(items), "items": items})
+    return respond(200, {"count": len(items), "items": [public(i) for i in items]})
 
 
 def get_item(item_id):
-    item = table.get_item(Key={"itemId": item_id}).get("Item") if valid_id(item_id) else None
-    if not item:
-        raise ApiError(404, "item not found")
-    return respond(200, item)
+    return respond(200, public(load_item(item_id)))
 
 
 def update_item(item_id, event):
+    item = load_item(item_id)
+    authorize(event, item)
     fields = validate(parse_body(event), creating=False)
-    if not valid_id(item_id):
-        raise ApiError(404, "item not found")
     fields["updatedAt"] = utc_now()
+    expires = new_expiry()
+    if expires is not None:
+        fields["expiresAt"] = expires  # activity keeps a report alive
     names = {f"#{k}": k for k in fields}
     values = {f":{k}": v for k, v in fields.items()}
     expression = "SET " + ", ".join(f"#{k} = :{k}" for k in fields)
@@ -196,12 +288,12 @@ def update_item(item_id, event):
         if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
             raise ApiError(404, "item not found") from err
         raise
-    return respond(200, result["Attributes"])
+    return respond(200, public(result["Attributes"]))
 
 
-def delete_item(item_id):
-    if not valid_id(item_id):
-        raise ApiError(404, "item not found")
+def delete_item(item_id, event):
+    item = load_item(item_id)
+    authorize(event, item)
     try:
         table.delete_item(Key={"itemId": item_id}, ConditionExpression="attribute_exists(itemId)")
     except ClientError as err:
@@ -211,7 +303,7 @@ def delete_item(item_id):
     return respond(200, {"deleted": item_id})
 
 
-# --- routing --------------------------------------------------------------------------------
+# --- routing ----------------------------------------------------------------------------------
 
 def route(event):
     http = event.get("requestContext", {}).get("http", {})
@@ -238,7 +330,7 @@ def route(event):
         if method == "PUT":
             return update_item(item_id, event)
         if method == "DELETE":
-            return delete_item(item_id)
+            return delete_item(item_id, event)
         raise ApiError(405, "method not allowed")
 
     raise ApiError(404, "not found")

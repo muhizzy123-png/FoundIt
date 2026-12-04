@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ApiError, apiConfigured, createItem, deleteItem, describeError, listItems, updateItem } from './api'
+import { ApiError, apiConfigured, createItem, deleteItem, describeError, listItems, updateItem, verifyCredential, type Credential } from './api'
 import { ItemCard } from './components/ItemCard'
 import { ItemDetail } from './components/ItemDetail'
 import { ItemForm } from './components/ItemForm'
+import { ModeratorDialog } from './components/ModeratorDialog'
 import { SetupNotice } from './components/SetupNotice'
 import { TokenDialog } from './components/TokenDialog'
 import { DEFAULT_FILTERS, filterItems, type Filters } from './lib/filter'
-import { getToken, removeToken, saveToken } from './lib/tokens'
+import { getAdminKey, getToken, removeAdminKey, removeToken, saveAdminKey, saveToken } from './lib/tokens'
 import type { Item, ItemInput, ItemStatus, ItemType } from './types'
 
 const TYPE_TABS: { value: ItemType | 'all'; label: string }[] = [
@@ -32,6 +33,8 @@ export default function App() {
   const [editing, setEditing] = useState<Item | null>(null)
   const [created, setCreated] = useState<{ title: string; token: string } | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [adminKey, setAdminKey] = useState<string | undefined>(getAdminKey)
+  const [moderatorDialog, setModeratorDialog] = useState(() => window.location.hash === '#moderator')
   // Bumped whenever the stored tokens change so token-dependent UI re-renders.
   const [, setTokenVersion] = useState(0)
   const bumpTokens = () => setTokenVersion((v) => v + 1)
@@ -61,19 +64,55 @@ export default function App() {
   const visible = useMemo(() => filterItems(items, filters), [items, filters])
   const selected = items.find((item) => item.itemId === selectedId) ?? null
 
-  /** Runs an owner-only call; a 403 means the stored token is wrong, so it is forgotten. */
-  async function withToken<T>(item: Item, call: (token: string) => Promise<T>): Promise<T> {
+  /**
+   * Runs an owner-only call with the report's token, or with the moderator key when there is no token.
+   * A rejected credential (403, or 401 for the key) is wrong, so it is forgotten.
+   */
+  async function withCredential<T>(item: Item, call: (credential: Credential) => Promise<T>): Promise<T> {
     const token = getToken(item.itemId)
-    if (!token) throw new ApiError(401, 'token missing')
+    const credential: Credential | null = token ? { kind: 'owner', token } : adminKey ? { kind: 'admin', key: adminKey } : null
+    if (!credential) throw new ApiError(401, 'credential missing')
     try {
-      return await call(token)
+      return await call(credential)
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
-        removeToken(item.itemId)
-        bumpTokens()
+      if (err instanceof ApiError && (err.status === 403 || (credential.kind === 'admin' && err.status === 401))) {
+        if (credential.kind === 'owner') {
+          removeToken(item.itemId)
+          bumpTokens()
+        } else {
+          leaveModerator()
+          setNotice('Kunci moderator ditolak server, mode moderator dimatikan.')
+        }
       }
       throw err
     }
+  }
+
+  function leaveModerator() {
+    removeAdminKey()
+    setAdminKey(undefined)
+  }
+
+  function closeModeratorDialog() {
+    setModeratorDialog(false)
+    if (window.location.hash === '#moderator') window.history.replaceState(null, '', window.location.pathname + window.location.search)
+  }
+
+  /** Checks the key against a real report (the API authorizes before validating), then keeps it for this tab. */
+  async function enterModerator(key: string): Promise<string | null> {
+    const probe = items[0]
+    try {
+      if (probe && !(await verifyCredential(probe.itemId, { kind: 'admin', key }))) {
+        return 'Kunci moderator tidak cocok.'
+      }
+    } catch (err) {
+      return describeError(err)
+    }
+    saveAdminKey(key)
+    setAdminKey(key)
+    closeModeratorDialog()
+    setNotice('Mode moderator aktif.')
+    return null
   }
 
   async function handleCreate(input: ItemInput) {
@@ -88,7 +127,7 @@ export default function App() {
   async function handleEdit(input: ItemInput) {
     if (!editing) return
     const target = editing
-    await withToken(target, (token) => updateItem(target.itemId, input, token))
+    await withCredential(target, (credential) => updateItem(target.itemId, input, credential))
     setEditing(null)
     setNotice('Laporan diperbarui.')
     await load()
@@ -96,13 +135,13 @@ export default function App() {
 
   async function handleToggleStatus(item: Item) {
     const next: ItemStatus = item.status === 'claimed' ? 'open' : 'claimed'
-    await withToken(item, (token) => updateItem(item.itemId, { status: next }, token))
+    await withCredential(item, (credential) => updateItem(item.itemId, { status: next }, credential))
     setNotice(next === 'claimed' ? 'Laporan ditandai sudah diklaim.' : 'Laporan dibuka kembali.')
     await load()
   }
 
   async function handleDelete(item: Item) {
-    await withToken(item, (token) => deleteItem(item.itemId, token))
+    await withCredential(item, (credential) => deleteItem(item.itemId, credential))
     removeToken(item.itemId)
     bumpTokens()
     setSelectedId(null)
@@ -123,6 +162,19 @@ export default function App() {
               <p className="text-xs text-slate-500">Kampus Lost &amp; Found</p>
             </div>
           </div>
+          {adminKey && (
+            <button
+              type="button"
+              onClick={() => {
+                leaveModerator()
+                setNotice('Mode moderator dimatikan.')
+              }}
+              className="ml-auto rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-amber-800 hover:bg-amber-200"
+              title="Klik untuk keluar dari mode moderator"
+            >
+              Moderator · Keluar
+            </button>
+          )}
           {apiConfigured && (
             <button
               type="button"
@@ -239,6 +291,7 @@ export default function App() {
 
       <div className="pb-10" />
 
+      {moderatorDialog && <ModeratorDialog onSubmit={enterModerator} onClose={closeModeratorDialog} />}
       {creating && <ItemForm onSubmit={handleCreate} onClose={() => setCreating(false)} />}
       {editing && <ItemForm item={editing} onSubmit={handleEdit} onClose={() => setEditing(null)} />}
       {created && <TokenDialog title={created.title} token={created.token} onClose={() => setCreated(null)} />}
@@ -246,6 +299,7 @@ export default function App() {
         <ItemDetail
           item={selected}
           token={getToken(selected.itemId)}
+          moderator={adminKey !== undefined}
           onClose={() => setSelectedId(null)}
           onEdit={() => setEditing(selected)}
           onToggleStatus={() => handleToggleStatus(selected)}

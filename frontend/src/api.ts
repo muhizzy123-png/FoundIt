@@ -15,15 +15,19 @@ export class ApiError extends Error {
   }
 }
 
+/** Who is making a protected call: the report's owner (token) or a moderator (admin key). */
+export type Credential = { kind: 'owner'; token: string } | { kind: 'admin'; key: string }
+
 interface RequestOptions {
   body?: unknown
-  token?: string
+  credential?: Credential
 }
 
 async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {}
   if (options.body !== undefined) headers['Content-Type'] = 'application/json'
-  if (options.token) headers['X-Owner-Token'] = options.token
+  if (options.credential?.kind === 'owner') headers['X-Owner-Token'] = options.credential.token
+  if (options.credential?.kind === 'admin') headers['X-Admin-Key'] = options.credential.key
 
   let response: Response
   try {
@@ -62,22 +66,22 @@ export function createItem(input: ItemInput): Promise<CreatedItem> {
   return request<CreatedItem>('POST', '/items', { body: input })
 }
 
-export function updateItem(id: string, patch: Partial<ItemInput> & { status?: ItemStatus }, token: string): Promise<Item> {
-  return request<Item>('PUT', `/items/${encodeURIComponent(id)}`, { body: patch, token })
+export function updateItem(id: string, patch: Partial<ItemInput> & { status?: ItemStatus }, credential: Credential): Promise<Item> {
+  return request<Item>('PUT', `/items/${encodeURIComponent(id)}`, { body: patch, credential })
 }
 
-export async function deleteItem(id: string, token: string): Promise<void> {
-  await request<{ deleted: string }>('DELETE', `/items/${encodeURIComponent(id)}`, { token })
+export async function deleteItem(id: string, credential: Credential): Promise<void> {
+  await request<{ deleted: string }>('DELETE', `/items/${encodeURIComponent(id)}`, { credential })
 }
 
 /**
- * Checks an owner token without changing anything. The API authorizes before it validates the
+ * Checks an owner token or admin key without changing anything. The API authorizes before it validates the
  * body, so a PUT carrying only a read-only field answers 403 for a wrong token and 400
  * (read-only field rejected, nothing written) for a correct one.
  */
-export async function verifyToken(id: string, token: string): Promise<boolean> {
+export async function verifyCredential(id: string, credential: Credential): Promise<boolean> {
   try {
-    await updateItem(id, { itemId: '' } as never, token)
+    await updateItem(id, { itemId: '' } as never, credential)
     return true
   } catch (err) {
     if (err instanceof ApiError) {
@@ -91,7 +95,7 @@ export async function verifyToken(id: string, token: string): Promise<boolean> {
 /** Turns an API error into a short message for the user. */
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.status === 401) return 'Token pemilik diperlukan untuk tindakan ini.'
+    if (error.status === 401) return 'Token pemilik atau kunci moderator diperlukan untuk tindakan ini.'
     if (error.status === 403) return 'Token pemilik tidak cocok dengan laporan ini.'
     if (error.status === 404) return 'Laporan tidak ditemukan (mungkin sudah dihapus).'
     return error.message

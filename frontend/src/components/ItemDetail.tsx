@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { describeError, verifyToken } from '../api'
+import { describeError, verifyCredential } from '../api'
 import { formatDate } from '../lib/format'
 import type { Item } from '../types'
 import { StatusBadge, TypeBadge } from './Badges'
@@ -9,6 +9,8 @@ interface ItemDetailProps {
   item: Item
   /** The owner token held by this browser for the item, if any. */
   token: string | undefined
+  /** True while moderator mode is on: owner actions are available without a token. */
+  moderator: boolean
   onClose: () => void
   onEdit: () => void
   onToggleStatus: () => Promise<void>
@@ -20,7 +22,7 @@ interface ItemDetailProps {
 const buttonBase =
   'rounded-lg px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-60'
 
-export function ItemDetail({ item, token, onClose, onEdit, onToggleStatus, onDelete, onSaveToken }: ItemDetailProps) {
+export function ItemDetail({ item, token, moderator, onClose, onEdit, onToggleStatus, onDelete, onSaveToken }: ItemDetailProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
@@ -77,7 +79,7 @@ export function ItemDetail({ item, token, onClose, onEdit, onToggleStatus, onDel
       )}
 
       <div className="mt-6 border-t border-slate-100 pt-4">
-        {token ? (
+        {token || moderator ? (
           confirmingDelete ? (
             <div className="rounded-lg bg-rose-50 p-3">
               <p className="text-sm text-rose-800">Hapus laporan ini? Tindakan ini tidak bisa dibatalkan.</p>
@@ -97,7 +99,7 @@ export function ItemDetail({ item, token, onClose, onEdit, onToggleStatus, onDel
             </div>
           ) : (
             <div className="space-y-3">
-              <p className="text-sm font-medium text-slate-700">Laporan ini milik Anda</p>
+              <p className="text-sm font-medium text-slate-700">{token ? 'Laporan ini milik Anda' : 'Mode moderator'}</p>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -127,7 +129,7 @@ export function ItemDetail({ item, token, onClose, onEdit, onToggleStatus, onDel
                 setBusy(true)
                 setError(null)
                 try {
-                  if (await verifyToken(item.itemId, candidate)) {
+                  if (await verifyCredential(item.itemId, { kind: 'owner', token: candidate })) {
                     onSaveToken(candidate)
                     setTokenInput('')
                     setEnteringToken(false)
@@ -165,7 +167,9 @@ export function ItemDetail({ item, token, onClose, onEdit, onToggleStatus, onDel
           </form>
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-slate-500">Hubungi kontak di atas jika barang ini milik Anda.</p>
+            <p className="text-sm text-slate-500">
+              {item.type === 'lost' ? 'Hubungi kontak di atas jika Anda menemukan barang ini.' : 'Hubungi kontak di atas jika barang ini milik Anda.'}
+            </p>
             <button type="button" onClick={() => setEnteringToken(true)} className="text-sm font-medium text-indigo-600 hover:text-indigo-500">
               Saya pembuat laporan ini
             </button>

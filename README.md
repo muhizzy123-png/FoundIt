@@ -63,7 +63,7 @@ Membaca data bersifat publik. Mengubah atau menghapus dibatasi ke pembuat lapora
 
 1. `POST /items` mengembalikan field `ownerToken` **satu kali saja**. Server hanya menyimpan hash SHA-256 token itu, dan hash tidak pernah dikembalikan oleh endpoint mana pun.
 2. `PUT` dan `DELETE` wajib mengirim header `X-Owner-Token: <token>`. Tanpa header: `401`. Token salah atau milik laporan lain: `403`.
-3. Token yang hilang tidak dapat dipulihkan (laporan hanya bisa dihapus oleh moderator).
+3. Token yang hilang tidak dapat dipulihkan oleh pemiliknya. Jalan keluarnya: moderator menghapus laporan itu, atau laporan kedaluwarsa otomatis (lihat di bawah), atau pelapor membuat laporan baru.
 4. Moderasi (opsional): jika Lambda di-deploy dengan `ADMIN_KEY`, request dengan header `X-Admin-Key: <ADMIN_KEY>` boleh mengubah atau menghapus laporan apa pun.
 
 ```bash
@@ -77,6 +77,9 @@ curl -X PUT https://<function-url-id>.lambda-url.us-east-1.on.aws/items/<itemId>
   -H "Content-Type: application/json" -H "X-Owner-Token: <ownerToken>" \
   -d '{"status":"claimed"}'
 ```
+
+### Kedaluwarsa otomatis
+Setiap laporan memiliki atribut internal `expiresAt` (epoch detik) sejauh `TTL_DAYS` hari ke depan (bawaan 90, `0` = tidak pernah kedaluwarsa). Membuat atau mengubah laporan memperpanjangnya. DynamoDB TTL (diaktifkan oleh `scripts/deploy.sh`) menghapus laporan yang lewat batas di latar belakang, biasanya dalam beberapa hari, dan API langsung menyembunyikan laporan yang sudah lewat batas (`404`). `expiresAt` tidak pernah dikembalikan oleh API. Atur lewat `TTL_DAYS` di `.env` atau shell saat deploy.
 
 CORS untuk klien browser dikonfigurasi pada Function URL oleh `scripts/deploy.sh` (header yang diizinkan: `content-type`, `x-owner-token`, `x-admin-key`).
 
@@ -191,6 +194,8 @@ npm run dev        # http://localhost:5173, membaca alamat API dari frontend/.en
 - `bash scripts/deploy.sh` menulis `frontend/.env.local` (berisi `VITE_API_URL=<Function URL>`) secara otomatis. File itu diabaikan git. Contoh isinya ada di `frontend/env.example`.
 - `npm run dev:mock` menjalankan API tiruan di memori beserta server Vite, untuk mencoba aplikasi tanpa AWS (laporan contoh sudah terisi; token contoh `demo-token-123` untuk laporan "Dompet hitam").
 - `npm test` menjalankan uji unit, dan `npm run build` memeriksa tipe lalu membuat versi produksi di `frontend/dist`.
+
+Mode moderator: buka `<alamat-app>/#moderator` dan masukkan `ADMIN_KEY`. Kunci dicek ke server dan hanya disimpan di tab itu (`sessionStorage`, hilang saat tab ditutup). Selama aktif, tombol ubah, klaim, dan hapus tersedia untuk semua laporan, dan lencana "Moderator" muncul di header. Tidak ada tautan ke mode ini di UI.
 
 Catatan: frontend belum di-host di AWS (hanya dijalankan lokal). CORS di Function URL saat ini mengizinkan semua origin untuk keperluan pengembangan.
 

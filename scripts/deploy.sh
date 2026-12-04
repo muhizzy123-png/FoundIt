@@ -59,9 +59,12 @@ ADMIN_KEY="${ADMIN_KEY:-}"
 if [[ -n "$ADMIN_KEY" && ! "$ADMIN_KEY" =~ ^[A-Za-z0-9_-]{16,}$ ]]; then
   fail "ADMIN_KEY must be 16+ characters of letters, digits, - or _"
 fi
-ENV_ARG="Variables={TABLE_NAME=$TABLE}"
+# Reports expire TTL_DAYS days after the last activity (default 90; 0 = never). See handler.py.
+TTL_DAYS="${TTL_DAYS:-90}"
+[[ "$TTL_DAYS" =~ ^[0-9]+$ ]] || fail "TTL_DAYS must be a whole number of days (0 = never expire)"
+ENV_ARG="Variables={TABLE_NAME=$TABLE,TTL_DAYS=$TTL_DAYS}"
 if [[ -n "$ADMIN_KEY" ]]; then
-  ENV_ARG="Variables={TABLE_NAME=$TABLE,ADMIN_KEY=$ADMIN_KEY}"
+  ENV_ARG="Variables={TABLE_NAME=$TABLE,TTL_DAYS=$TTL_DAYS,ADMIN_KEY=$ADMIN_KEY}"
 fi
 
 # CORS for browser clients, answered by the Function URL itself (the handler adds no CORS headers).
@@ -90,6 +93,19 @@ else
   ddb dynamodb wait table-exists --table-name "$TABLE"
   echo "table created"
 fi
+
+# DynamoDB deletes items whose expiresAt (epoch seconds) has passed. Not fatal if the profile may not.
+ttl_state="$(ddb dynamodb describe-time-to-live --table-name "$TABLE"   --query TimeToLiveDescription.TimeToLiveStatus --output text 2>/dev/null || echo UNKNOWN)"
+case "$ttl_state" in
+  ENABLED|ENABLING) echo "table TTL on expiresAt: enabled" ;;
+  *)
+    if ddb dynamodb update-time-to-live --table-name "$TABLE"         --time-to-live-specification "Enabled=true,AttributeName=expiresAt" >/dev/null 2>&1; then
+      echo "table TTL on expiresAt: enabled"
+    else
+      echo "warning: could not enable TTL on $TABLE (the API still hides expired items)"
+    fi
+    ;;
+esac
 
 # --- 3. Lambda ---------------------------------------------------------------------------------
 step "Lambda $FUNCTION"

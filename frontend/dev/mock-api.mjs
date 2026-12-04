@@ -22,6 +22,10 @@ const FIELDS = {
 }
 const MAX_BODY_BYTES = 10_000
 const ADMIN_KEY = process.env.ADMIN_KEY ?? ''
+// Reports expire TTL_DAYS after the last activity (0 = never), like lambda/handler.py.
+const TTL_DAYS = Number.parseInt(process.env.TTL_DAYS ?? '90', 10) || 0
+const newExpiry = () => (TTL_DAYS ? Math.floor(Date.now() / 1000) + TTL_DAYS * 86400 : undefined)
+const isExpired = (item) => item.expiresAt !== undefined && item.expiresAt <= Date.now() / 1000
 
 const sha256 = (text) => createHash('sha256').update(text).digest('hex')
 
@@ -44,6 +48,7 @@ function seed(store) {
       createdAt: created,
       updatedAt: created,
       ownerTokenHash: sha256(token ?? randomBytes(16).toString('hex')),
+      ...(newExpiry() ? { expiresAt: newExpiry() } : {}),
     }
     store.set(item.itemId, item)
   }
@@ -92,7 +97,7 @@ function validate(data, creating) {
   return clean
 }
 
-const publicItem = ({ ownerTokenHash: _hidden, ...rest }) => rest
+const publicItem = ({ ownerTokenHash: _hash, expiresAt: _expires, ...rest }) => rest
 
 function authorize(headers, item) {
   const admin = (headers['x-admin-key'] ?? '').trim()
@@ -119,7 +124,7 @@ function handle(store, method, url, headers, rawBody) {
   }
   const load = (id) => {
     const item = store.get(id)
-    if (!item) throw new ApiError(404, 'item not found')
+    if (!item || isExpired(item)) throw new ApiError(404, 'item not found')
     return item
   }
 
@@ -133,7 +138,7 @@ function handle(store, method, url, headers, rawBody) {
       const fields = validate(parseBody(), true)
       const now = new Date().toISOString()
       const token = randomBytes(32).toString('base64url')
-      const item = { itemId: randomUUID(), description: '', status: 'open', ...fields, createdAt: now, updatedAt: now, ownerTokenHash: sha256(token) }
+      const item = { itemId: randomUUID(), description: '', status: 'open', ...fields, createdAt: now, updatedAt: now, ownerTokenHash: sha256(token), ...(newExpiry() ? { expiresAt: newExpiry() } : {}) }
       store.set(item.itemId, item)
       return [201, { ...publicItem(item), ownerToken: token }]
     }
@@ -142,7 +147,7 @@ function handle(store, method, url, headers, rawBody) {
       const type = url.searchParams.get('type')
       if (status !== null && !STATUSES.has(status)) throw new ApiError(400, 'status must be one of: claimed, open')
       if (type !== null && !TYPES.has(type)) throw new ApiError(400, 'type must be one of: found, lost')
-      let items = [...store.values()]
+      let items = [...store.values()].filter((item) => !isExpired(item))
       if (status) items = items.filter((item) => item.status === status)
       if (type) items = items.filter((item) => item.type === type)
       items.sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -158,7 +163,7 @@ function handle(store, method, url, headers, rawBody) {
       const item = load(id)
       authorize(headers, item)
       const fields = validate(parseBody(), false)
-      Object.assign(item, fields, { updatedAt: new Date().toISOString() })
+      Object.assign(item, fields, { updatedAt: new Date().toISOString() }, newExpiry() ? { expiresAt: newExpiry() } : {})
       return [200, publicItem(item)]
     }
     if (method === 'DELETE') {
