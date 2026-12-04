@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { describeError } from '../api'
+import { describeError, verifyToken } from '../api'
 import { formatDate } from '../lib/format'
 import type { Item } from '../types'
 import { StatusBadge, TypeBadge } from './Badges'
@@ -121,11 +121,25 @@ export function ItemDetail({ item, token, onClose, onEdit, onToggleStatus, onDel
             className="space-y-2"
             onSubmit={(event) => {
               event.preventDefault()
-              if (!tokenInput.trim()) return
-              onSaveToken(tokenInput.trim())
-              setTokenInput('')
-              setEnteringToken(false)
-              setError(null)
+              const candidate = tokenInput.trim()
+              if (!candidate || busy) return
+              void (async () => {
+                setBusy(true)
+                setError(null)
+                try {
+                  if (await verifyToken(item.itemId, candidate)) {
+                    onSaveToken(candidate)
+                    setTokenInput('')
+                    setEnteringToken(false)
+                  } else {
+                    setError('Token tidak cocok dengan laporan ini.')
+                  }
+                } catch (err) {
+                  setError(describeError(err))
+                } finally {
+                  setBusy(false)
+                }
+              })()
             }}
           >
             <label htmlFor="owner-token" className="text-sm font-medium text-slate-700">
@@ -144,8 +158,8 @@ export function ItemDetail({ item, token, onClose, onEdit, onToggleStatus, onDel
               <button type="button" onClick={() => setEnteringToken(false)} className={`${buttonBase} text-slate-600 hover:bg-slate-100`}>
                 Batal
               </button>
-              <button type="submit" disabled={!tokenInput.trim()} className={`${buttonBase} bg-indigo-600 text-white hover:bg-indigo-500 focus-visible:outline-indigo-600`}>
-                Simpan token
+              <button type="submit" disabled={!tokenInput.trim() || busy} className={`${buttonBase} bg-indigo-600 text-white hover:bg-indigo-500 focus-visible:outline-indigo-600`}>
+                {busy ? 'Memeriksa...' : 'Simpan token'}
               </button>
             </div>
           </form>

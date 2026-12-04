@@ -70,6 +70,24 @@ export async function deleteItem(id: string, token: string): Promise<void> {
   await request<{ deleted: string }>('DELETE', `/items/${encodeURIComponent(id)}`, { token })
 }
 
+/**
+ * Checks an owner token without changing anything. The API authorizes before it validates the
+ * body, so a PUT carrying only a read-only field answers 403 for a wrong token and 400
+ * (read-only field rejected, nothing written) for a correct one.
+ */
+export async function verifyToken(id: string, token: string): Promise<boolean> {
+  try {
+    await updateItem(id, { itemId: '' } as never, token)
+    return true
+  } catch (err) {
+    if (err instanceof ApiError) {
+      if (err.status === 400) return true
+      if (err.status === 401 || err.status === 403) return false
+    }
+    throw err
+  }
+}
+
 /** Turns an API error into a short message for the user. */
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
