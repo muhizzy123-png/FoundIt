@@ -96,31 +96,63 @@ CORS untuk klien browser dikonfigurasi pada Function URL oleh `scripts/deploy.sh
 
 ```
 kampus-lostfound-aws/
-  README.md
-  .gitignore
-  config/
-    aws/
-      credentials.example
-      config.example
-    env.example
-  docs/
-    architecture.svg
-    architecture.drawio
-    design-brief.md
-    design-brief.pdf
-    evidence-api-test.txt
-  lambda/
-    handler.py
-  events/
-  scripts/
-    deploy.sh
-    test_api.sh
-    load_env.sh
-  frontend/                 aplikasi web FoundIt (React + Vite + TypeScript + Tailwind)
-    src/
-    dev/                    API tiruan lokal untuk pengembangan tanpa AWS
-    env.example
-  screenshots/
+├── README.md
+├── .gitignore
+├── .gitattributes
+├── config/                     contoh konfigurasi (hanya placeholder, tanpa credential)
+│   ├── env.example             contoh file .env (ADMIN_KEY, TTL_DAYS, dll.)
+│   └── aws/
+│       ├── credentials.example
+│       └── config.example
+├── docs/
+│   ├── architecture.svg
+│   ├── architecture.drawio
+│   ├── design-brief.md
+│   ├── design-brief.pdf
+│   └── evidence-api-test.txt
+├── lambda/
+│   └── handler.py              API: CRUD, otorisasi, moderator, kedaluwarsa
+├── events/                     contoh event untuk tab Test di console Lambda
+│   ├── health.json
+│   ├── create-item.json
+│   └── list-items.json
+├── scripts/
+│   ├── deploy.sh               membangun ulang seluruh backend (idempoten)
+│   ├── test_api.sh             uji seluruh endpoint
+│   └── load_env.sh             membaca .env (dipakai kedua skrip di atas)
+├── frontend/                   aplikasi web FoundIt (React + Vite + TypeScript + Tailwind)
+│   ├── package.json
+│   ├── vite.config.ts
+│   ├── tsconfig.json
+│   ├── index.html
+│   ├── env.example             contoh frontend/.env.local (VITE_API_URL)
+│   ├── public/
+│   │   └── favicon.svg
+│   ├── dev/                    API tiruan lokal untuk pengembangan tanpa AWS
+│   │   ├── mock-api.mjs
+│   │   └── dev-mock.mjs
+│   └── src/
+│       ├── main.tsx
+│       ├── App.tsx             halaman utama: daftar, filter, alur lapor
+│       ├── api.ts              klien API (token pemilik dan kunci moderator)
+│       ├── types.ts
+│       ├── index.css
+│       ├── vite-env.d.ts
+│       ├── components/
+│       │   ├── ItemCard.tsx
+│       │   ├── ItemDetail.tsx
+│       │   ├── ItemForm.tsx
+│       │   ├── TokenDialog.tsx
+│       │   ├── ModeratorDialog.tsx
+│       │   ├── Modal.tsx
+│       │   ├── Badges.tsx
+│       │   └── SetupNotice.tsx
+│       └── lib/
+│           ├── tokens.ts       penyimpanan token (localStorage) dan kunci moderator (sessionStorage)
+│           ├── filter.ts
+│           ├── format.ts
+│           └── lib.test.ts
+└── screenshots/                bukti setup AWS (disamarkan)
 ```
 
 ## 7. Deployment Plan
