@@ -119,6 +119,7 @@ kampus-lostfound-aws/
 ├── scripts/
 │   ├── deploy.sh               membangun ulang seluruh backend (idempoten)
 │   ├── deploy_frontend.sh      build dan hosting frontend: S3 privat + CloudFront (idempoten)
+│   ├── deploy_all.sh           menjalankan deploy.sh lalu deploy_frontend.sh sekaligus
 │   ├── test_api.sh             uji seluruh endpoint
 │   ├── aws_helpers.sh          helper bersama: retry koneksi, pengecekan profile, CORS
 │   └── load_env.sh             membaca .env
@@ -174,6 +175,16 @@ bash scripts/deploy.sh
 Skrip memakai dua profile AWS CLI: `default` (credential Learner Lab, untuk Lambda dan Function URL) dan `iam` (IAM user, untuk membuat tabel DynamoDB). Nama profile dapat diubah lewat `LAMBDA_PROFILE` dan `DDB_PROFILE`. Credential disimpan di luar repository (`~/.aws/credentials`). Contoh format file ada di `config/aws/credentials.example` dan `config/aws/config.example` (hanya placeholder: salin ke `~/.aws/`, hapus `.example`, lalu isi dengan credential sendiri).
 
 Pengaturan opsional seperti `ADMIN_KEY` dapat ditulis di file `.env` di root repository (contoh: `config/env.example`). File itu diabaikan git dan dibaca otomatis oleh `deploy.sh` dan `test_api.sh` (hanya dibaca, tidak dijalankan, dan hanya kunci yang dikenal). Nilai yang sudah di-set di shell lebih diutamakan daripada isi `.env`.
+
+### Satu perintah untuk semuanya
+
+Untuk akun lab baru atau yang baru di-reset, backend dan frontend dapat di-deploy sekaligus:
+
+```bash
+bash scripts/deploy_all.sh
+```
+
+Ini sama dengan menjalankan `deploy.sh` lalu `deploy_frontend.sh` (urutan penting karena frontend dibangun terhadap Function URL dari `deploy.sh`). Jika langkah backend gagal, langkah frontend dilewati. Setelah perubahan kecil, cukup jalankan skrip yang relevan saja.
 
 ### Hosting frontend (S3 + CloudFront)
 
