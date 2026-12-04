@@ -28,6 +28,11 @@ cd "$ROOT"
 # shellcheck source=scripts/load_env.sh
 source "$ROOT/scripts/load_env.sh"
 
+# A flaky connection can drop single AWS calls ("Connection was closed before we received a valid
+# response"). Let the CLI retry more before giving up; the script itself is safe to re-run too.
+export AWS_MAX_ATTEMPTS="${AWS_MAX_ATTEMPTS:-6}"
+export AWS_RETRY_MODE="${AWS_RETRY_MODE:-standard}"
+
 REGION="${AWS_REGION:-us-east-1}"
 LAMBDA_PROFILE="${LAMBDA_PROFILE:-default}"
 DDB_PROFILE="${DDB_PROFILE:-iam}"
@@ -39,8 +44,44 @@ RUNTIME="python3.12"
 step() { printf '\n==> %s\n' "$*"; }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-lam() { aws --profile "$LAMBDA_PROFILE" --region "$REGION" "$@"; }
-ddb() { aws --profile "$DDB_PROFILE" --region "$REGION" "$@"; }
+# Short timeouts per attempt, so a dead connection is retried quickly instead of hanging for minutes.
+AWS_TIMEOUTS=(--cli-connect-timeout 10 --cli-read-timeout 60)
+NET_ERRORS="Connection was closed|Could not connect|timed out|Connection reset|EndpointConnectionError|SSL validation"
+
+# aws_retry <profile> <aws args...>: like "aws", but a call that fails only because the connection
+# dropped is repeated (up to 10 times). Any other error, or success, is returned right away with the
+# same stdout, stderr and exit code a plain "aws" call would give.
+aws_retry() {
+  local profile="$1"; shift
+  local errf out rc attempt
+  errf="$(mktemp)"
+  for attempt in 1 2 3 4 5 6 7 8 9 10; do
+    rc=0
+    out="$(aws "${AWS_TIMEOUTS[@]}" --profile "$profile" --region "$REGION" "$@" 2>"$errf")" || rc=$?
+    if (( rc != 0 )) && grep -Eqi "$NET_ERRORS" "$errf" && (( attempt < 10 )); then
+      sleep 2
+      continue
+    fi
+    break
+  done
+  cat "$errf" >&2
+  rm -f "$errf"
+  [[ -n "$out" ]] && printf '%s
+' "$out"
+  return "$rc"
+}
+lam() { aws_retry "$LAMBDA_PROFILE" "$@"; }
+ddb() { aws_retry "$DDB_PROFILE" "$@"; }
+
+# exists <profile-function> <aws args...>: succeeds if the resource exists, fails if AWS says it does
+# not (ResourceNotFoundException), and aborts on any other error (e.g. a dropped connection), so a
+# network hiccup is never mistaken for "does not exist yet".
+exists() {
+  local out
+  if out="$("$@" 2>&1)"; then return 0; fi
+  if grep -q "ResourceNotFoundException" <<<"$out"; then return 1; fi
+  fail "AWS call failed, not a missing resource: ${out}"
+}
 
 # --- python is only used to build the zip (no zip tool needed in Git Bash) --------------------
 PY=""
@@ -72,17 +113,32 @@ fi
 CORS_ARG="AllowOrigins=*,AllowMethods=GET,POST,PUT,DELETE,AllowHeaders=content-type,x-owner-token,x-admin-key,MaxAge=3600"
 
 # --- 1. credentials ---------------------------------------------------------------------------
+# A rejected key and an unreachable AWS look alike in the CLI output, so tell them apart: network
+# errors are retried and reported as such, only a real auth error blames the credentials.
+check_profile() {  # check_profile <profile> <fix hint>
+  local profile="$1" hint="$2" out attempt
+  for attempt in 1 2 3 4; do
+    if out="$(aws "${AWS_TIMEOUTS[@]}" --profile "$profile" --region "$REGION" sts get-caller-identity         --query Arn --output text 2>&1)"; then
+      echo "profile $profile: ok"
+      return 0
+    fi
+    if grep -Eqi "Connection was closed|Could not connect|timed out|Connection reset|EndpointConnectionError|SSL" <<<"$out"; then
+      echo "profile $profile: no connection to AWS (attempt $attempt/4), retrying..."
+      sleep 3
+      continue
+    fi
+    fail "profile '$profile' rejected: $hint ($out)"
+  done
+  fail "cannot reach AWS from this network (profile '$profile' is not the problem). Try another network or hotspot, turn off VPN, then rerun. Last error: $out"
+}
+
 step "Checking credentials"
-lam sts get-caller-identity --query Arn --output text >/dev/null \
-  || fail "profile '$LAMBDA_PROFILE' rejected: Start Lab and paste fresh CLI credentials"
-ddb sts get-caller-identity --query Arn --output text >/dev/null \
-  || fail "profile '$DDB_PROFILE' rejected: check its access key (aws configure --profile $DDB_PROFILE)"
-echo "profile $LAMBDA_PROFILE: ok"
-echo "profile $DDB_PROFILE: ok"
+check_profile "$LAMBDA_PROFILE" "Start Lab and paste fresh CLI credentials"
+check_profile "$DDB_PROFILE" "check its access key (aws configure --profile $DDB_PROFILE)"
 
 # --- 2. DynamoDB table -------------------------------------------------------------------------
 step "DynamoDB table $TABLE"
-if ddb dynamodb describe-table --table-name "$TABLE" >/dev/null 2>&1; then
+if exists ddb dynamodb describe-table --table-name "$TABLE"; then
   echo "table exists"
 else
   ddb dynamodb create-table \
@@ -113,7 +169,7 @@ ROLE_ARN="$(lam iam get-role --role-name "$ROLE_NAME" --query Role.Arn --output 
 rm -f fn.zip
 ( cd lambda && "$PY" -m zipfile -c ../fn.zip handler.py )
 
-if lam lambda get-function --function-name "$FUNCTION" >/dev/null 2>&1; then
+if exists lam lambda get-function --function-name "$FUNCTION"; then
   lam lambda update-function-code --function-name "$FUNCTION" --zip-file fileb://fn.zip >/dev/null
   lam lambda wait function-updated --function-name "$FUNCTION"
   lam lambda update-function-configuration --function-name "$FUNCTION" \
@@ -137,7 +193,7 @@ rm -f fn.zip
 
 # --- 4. Function URL (public, AuthType NONE) ----------------------------------------------------
 step "Function URL"
-if ! lam lambda get-function-url-config --function-name "$FUNCTION" >/dev/null 2>&1; then
+if ! exists lam lambda get-function-url-config --function-name "$FUNCTION"; then
   lam lambda create-function-url-config --function-name "$FUNCTION" --auth-type NONE \
     --cors "$CORS_ARG" >/dev/null
   echo "function url created"
