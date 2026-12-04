@@ -118,8 +118,10 @@ kampus-lostfound-aws/
 │   └── list-items.json
 ├── scripts/
 │   ├── deploy.sh               membangun ulang seluruh backend (idempoten)
+│   ├── deploy_frontend.sh      build dan hosting frontend: S3 privat + CloudFront (idempoten)
 │   ├── test_api.sh             uji seluruh endpoint
-│   └── load_env.sh             membaca .env (dipakai kedua skrip di atas)
+│   ├── aws_helpers.sh          helper bersama: retry koneksi, pengecekan profile, CORS
+│   └── load_env.sh             membaca .env
 ├── frontend/                   aplikasi web FoundIt (React + Vite + TypeScript + Tailwind)
 │   ├── package.json
 │   ├── vite.config.ts
@@ -172,6 +174,18 @@ bash scripts/deploy.sh
 Skrip memakai dua profile AWS CLI: `default` (credential Learner Lab, untuk Lambda dan Function URL) dan `iam` (IAM user, untuk membuat tabel DynamoDB). Nama profile dapat diubah lewat `LAMBDA_PROFILE` dan `DDB_PROFILE`. Credential disimpan di luar repository (`~/.aws/credentials`). Contoh format file ada di `config/aws/credentials.example` dan `config/aws/config.example` (hanya placeholder: salin ke `~/.aws/`, hapus `.example`, lalu isi dengan credential sendiri).
 
 Pengaturan opsional seperti `ADMIN_KEY` dapat ditulis di file `.env` di root repository (contoh: `config/env.example`). File itu diabaikan git dan dibaca otomatis oleh `deploy.sh` dan `test_api.sh` (hanya dibaca, tidak dijalankan, dan hanya kunci yang dikenal). Nilai yang sudah di-set di shell lebih diutamakan daripada isi `.env`.
+
+### Hosting frontend (S3 + CloudFront)
+
+Setelah backend ter-deploy, frontend dapat di-host dengan:
+
+```bash
+bash scripts/deploy_frontend.sh
+```
+
+Skrip ini membangun `frontend/` terhadap Function URL yang aktif, membuat bucket S3 **privat** (semua akses publik diblokir), menaruh CloudFront (HTTPS) di depannya dengan origin access control, dan hanya mengizinkan distribusi itu membaca bucket. CloudFront biasanya butuh 5 sampai 15 menit. Setelah aktif, skrip mempersempit CORS Function URL ke alamat situs itu (ditambah `http://localhost:5173` untuk pengembangan). `deploy.sh` mengenali distribusi tersebut dan mempertahankan CORS yang sama saat dijalankan ulang. Menjalankan skrip lagi mengunggah build terbaru dan mengosongkan cache CloudFront.
+
+Rantai lengkap: Browser -> CloudFront -> S3 (frontend), dan Browser -> Lambda Function URL -> Lambda -> DynamoDB (API).
 
 Uji seluruh endpoint CRUD (membuat satu item sementara lalu menghapusnya):
 
@@ -229,7 +243,7 @@ npm run dev        # http://localhost:5173, membaca alamat API dari frontend/.en
 
 Mode moderator: buka `<alamat-app>/#moderator` dan masukkan `ADMIN_KEY`. Kunci dicek ke server dan hanya disimpan di tab itu (`sessionStorage`, hilang saat tab ditutup). Selama aktif, tombol ubah, klaim, dan hapus tersedia untuk semua laporan, dan lencana "Moderator" muncul di header. Tidak ada tautan ke mode ini di UI.
 
-Catatan: frontend belum di-host di AWS (hanya dijalankan lokal). CORS di Function URL saat ini mengizinkan semua origin untuk keperluan pengembangan.
+Hosting di AWS dijelaskan di bagian 7 (`scripts/deploy_frontend.sh`). Sebelum frontend di-host, CORS di Function URL mengizinkan semua origin; sesudahnya hanya situs CloudFront dan server dev lokal.
 
 ## 11. Catatan & Keterbatasan
 - Memakai AWS Learner Lab, sehingga resource mengikuti batas sesi lab.
