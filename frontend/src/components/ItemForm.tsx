@@ -50,7 +50,7 @@ export function ItemForm({ item, onSubmit, onClose }: ItemFormProps) {
     }
     const missing = (['title', 'location', 'contact'] as const).filter((key) => !input[key])
     if (missing.length > 0) {
-      setError('Judul, lokasi, dan kontak wajib diisi.')
+      setError('Judul, lokasi, dan kontak atau titik serah wajib diisi.')
       return
     }
     for (const key of ['title', 'location', 'contact', 'description'] as const) {
@@ -124,7 +124,7 @@ export function ItemForm({ item, onSubmit, onClose }: ItemFormProps) {
         <div>
           <div className="flex items-baseline justify-between">
             <label htmlFor="contact" className="text-sm font-medium text-slate-700">
-              Kontak yang bisa dihubungi
+              Kontak atau titik serah
             </label>
             <Counter value={contact} max={LIMITS.contact} />
           </div>

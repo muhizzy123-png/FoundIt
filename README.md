@@ -253,3 +253,5 @@ Hosting di AWS dijelaskan di bagian 7 (`bash scripts/deploy.sh frontend`). Sebel
 - Memakai AWS Learner Lab, sehingga resource mengikuti batas sesi lab.
 - Region: us-east-1.
 - Filter data (`?status=open`) dilakukan di Lambda setelah `Scan`, sehingga cocok untuk skala kecil.
+- Field `contact` tampil untuk semua pengunjung (aplikasi tanpa akun). Pelapor yang tidak ingin menaruh nomor pribadi dapat mengisinya dengan titik serah, misalnya "Titip di pos satpam Gedung C".
+- Alamat situs berupa `*.cloudfront.net` yang dibuat otomatis. Domain kustom tidak tersedia di sandbox (Route 53 tidak dapat mendaftarkan domain, dan ACM tidak termasuk layanan yang diizinkan).

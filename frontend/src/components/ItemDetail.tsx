@@ -63,7 +63,7 @@ export function ItemDetail({ item, token, moderator, onClose, onEdit, onToggleSt
           </div>
         )}
         <div>
-          <dt className="font-medium text-slate-500">Kontak</dt>
+          <dt className="font-medium text-slate-500">Kontak atau titik serah</dt>
           <dd className="mt-0.5 break-words text-slate-900">{item.contact}</dd>
         </div>
         <div className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-500">
@@ -168,7 +168,7 @@ export function ItemDetail({ item, token, moderator, onClose, onEdit, onToggleSt
         ) : (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm text-slate-500">
-              {item.type === 'lost' ? 'Hubungi kontak di atas jika Anda menemukan barang ini.' : 'Hubungi kontak di atas jika barang ini milik Anda.'}
+              {item.type === 'lost' ? 'Hubungi kontak atau datangi titik serah di atas jika Anda menemukan barang ini.' : 'Hubungi kontak atau datangi titik serah di atas jika barang ini milik Anda.'}
             </p>
             <button type="button" onClick={() => setEnteringToken(true)} className="text-sm font-medium text-indigo-600 hover:text-indigo-500">
               Saya pembuat laporan ini
