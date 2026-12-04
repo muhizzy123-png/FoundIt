@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ApiError, apiConfigured, createItem, deleteItem, describeError, listItems, updateItem, verifyCredential, type Credential } from './api'
+import { ApiError, apiConfigured, createItem, deleteItem, describeError, listItems, updateItem, verifyAdminKey, type Credential } from './api'
 import { ItemCard } from './components/ItemCard'
 import { ItemDetail } from './components/ItemDetail'
 import { ItemForm } from './components/ItemForm'
@@ -55,6 +55,15 @@ export default function App() {
     if (apiConfigured) void load()
   }, [load])
 
+  // Typing /#moderator into an already open page only changes the hash (no reload), so listen for it.
+  useEffect(() => {
+    const onHashChange = () => {
+      if (window.location.hash === '#moderator') setModeratorDialog(true)
+    }
+    window.addEventListener('hashchange', onHashChange)
+    return () => window.removeEventListener('hashchange', onHashChange)
+  }, [])
+
   useEffect(() => {
     if (!notice) return
     const timer = window.setTimeout(() => setNotice(null), 4000)
@@ -98,14 +107,12 @@ export default function App() {
     if (window.location.hash === '#moderator') window.history.replaceState(null, '', window.location.pathname + window.location.search)
   }
 
-  /** Checks the key against a real report (the API authorizes before validating), then keeps it for this tab. */
+  /** Checks the key with the API (GET /moderator), then keeps it for this tab. Never switches on unchecked. */
   async function enterModerator(key: string): Promise<string | null> {
-    const probe = items[0]
     try {
-      if (probe && !(await verifyCredential(probe.itemId, { kind: 'admin', key }))) {
-        return 'Kunci moderator tidak cocok.'
-      }
+      if (!(await verifyAdminKey(key))) return 'Kunci moderator tidak cocok.'
     } catch (err) {
+      if (err instanceof ApiError && err.status === 404) return 'Server belum mendukung mode moderator. Deploy ulang dengan "bash scripts/deploy.sh".'
       return describeError(err)
     }
     saveAdminKey(key)

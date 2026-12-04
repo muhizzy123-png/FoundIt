@@ -133,6 +133,14 @@ function handle(store, method, url, headers, rawBody) {
     return [200, { status: 'ok', table: 'mock (in memory)' }]
   }
 
+  if (parts.length === 1 && parts[0] === 'moderator') {
+    if (method !== 'GET') throw new ApiError(405, 'method not allowed')
+    const admin = (headers['x-admin-key'] ?? '').trim()
+    if (!admin) throw new ApiError(401, 'admin key required (X-Admin-Key header)')
+    if (!ADMIN_KEY || admin !== ADMIN_KEY) throw new ApiError(403, 'invalid admin key')
+    return [200, { moderator: true }]
+  }
+
   if (parts.length === 1 && parts[0] === 'items') {
     if (method === 'POST') {
       const fields = validate(parseBody(), true)

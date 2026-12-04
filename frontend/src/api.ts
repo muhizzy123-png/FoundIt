@@ -92,6 +92,17 @@ export async function verifyCredential(id: string, credential: Credential): Prom
   }
 }
 
+/** Checks a moderator key against the API (no report needed): true if accepted, false if rejected. */
+export async function verifyAdminKey(key: string): Promise<boolean> {
+  try {
+    await request<{ moderator: boolean }>('GET', '/moderator', { credential: { kind: 'admin', key } })
+    return true
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) return false
+    throw err
+  }
+}
+
 /** Turns an API error into a short message for the user. */
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {

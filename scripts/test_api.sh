@@ -137,8 +137,12 @@ req GET "/items/$ID";                                             check "GET /it
 HDR="X-Owner-Token: $TOKEN" req DELETE "/items/$ID";              check "DELETE again" 404
 req GET /items/not-a-uuid;                                        check "GET /items/not-a-uuid" 404
 
+req GET /moderator;                                               check "GET /moderator without a key" 401
+HDR="X-Admin-Key: wrong-admin-key" req GET /moderator;            check "GET /moderator with a wrong key" 403
+
 # --- optional: moderation with the admin key ---------------------------------------------------------------
 if [[ -n "${TEST_ADMIN_KEY:-}" ]]; then
+  HDR="X-Admin-Key: $TEST_ADMIN_KEY" req GET /moderator;          check "GET /moderator with the admin key" 200
   HDR="X-Admin-Key: wrong-admin-key" req DELETE "/items/$ID2";    check "DELETE with a wrong admin key" 401
   HDR="X-Admin-Key: $TEST_ADMIN_KEY" req DELETE "/items/$ID2";    check "DELETE with the admin key" 200
 else

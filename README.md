@@ -48,7 +48,7 @@ Client -> Lambda Function URL -> Lambda (LabRole) -> DynamoDB -> response JSON
 | PUT | `/items/{id}` | Update data / ubah status (perlu header `X-Owner-Token`) |
 | DELETE | `/items/{id}` | Hapus laporan (perlu header `X-Owner-Token`) |
 
-Tambahan: `GET /health` untuk uji koneksi Lambda ke DynamoDB, dan filter `?status=open|claimed` serta `?type=lost|found` pada `GET /items`.
+Tambahan: `GET /health` untuk uji koneksi Lambda ke DynamoDB, `GET /moderator` untuk memeriksa `X-Admin-Key` (200 benar, 401 tanpa kunci, 403 salah), dan filter `?status=open|claimed` serta `?type=lost|found` pada `GET /items`.
 
 Aturan input:
 - `title`, `type`, `location`, `contact` wajib saat membuat laporan. `description` opsional.

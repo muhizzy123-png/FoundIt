@@ -7,6 +7,7 @@ Routes (payload format 2.0 from a Function URL):
     GET    /items/{id}    get one item
     PUT    /items/{id}    partial update   (needs X-Owner-Token)
     DELETE /items/{id}    delete           (needs X-Owner-Token)
+    GET    /moderator     check an admin key (200 valid, 401 missing, 403 wrong)
 
 Authorization model
     Reading is public. Whoever creates an item receives an ownerToken ONCE in the
@@ -135,6 +136,16 @@ def authorize(event, item):
     stored = item.get("ownerTokenHash", "")
     if not stored or not safe_equal(hash_token(token), stored):
         raise ApiError(403, "invalid owner token")
+
+
+def check_moderator(event):
+    """Lets a client verify an admin key without needing any item to exist."""
+    admin = header(event, "x-admin-key")
+    if not admin:
+        raise ApiError(401, "admin key required (X-Admin-Key header)")
+    if not ADMIN_KEY or not safe_equal(admin, ADMIN_KEY):
+        raise ApiError(403, "invalid admin key")
+    return respond(200, {"moderator": True})
 
 
 def load_item(item_id):
@@ -315,6 +326,11 @@ def route(event):
         if method != "GET":
             raise ApiError(405, "method not allowed")
         return health()
+
+    if parts == ["moderator"]:
+        if method != "GET":
+            raise ApiError(405, "method not allowed")
+        return check_moderator(event)
 
     if parts == ["items"]:
         if method == "POST":
