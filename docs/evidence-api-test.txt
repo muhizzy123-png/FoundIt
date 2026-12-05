@@ -1,26 +1,47 @@
 Testing <FUNCTION_URL>
 
-PASS  GET /health                                    HTTP 200
-PASS  POST /items (valid)                            HTTP 201
-PASS  created item starts as open                    status=open
-PASS  POST /items (missing title)                    HTTP 400
-PASS  POST /items (bad type)                         HTTP 400
-PASS  POST /items (invalid JSON)                     HTTP 400
-PASS  GET /items                                     HTTP 200
-PASS  GET /items?status=open                         HTTP 200
-PASS  GET /items?status=bogus                        HTTP 400
-PASS  GET /items/{id}                                HTTP 200
-PASS  PUT /items/{id} (claim)                        HTTP 200
-PASS  status is now claimed                          status=claimed
-PASS  PUT /items/{id} (bad status)                   HTTP 400
-PASS  PUT /items/{id} (read-only field)              HTTP 400
-PASS  GET /items/{id} after update                   HTTP 200
-PASS  update persisted                               status=claimed
-PASS  DELETE /items/{id}                             HTTP 200
-PASS  GET /items/{id} after delete                   HTTP 404
-PASS  DELETE /items/{id} again                       HTTP 404
-PASS  GET /items/not-a-uuid                          HTTP 404
-PASS  GET /nope                                      HTTP 404
-PASS  PATCH /items                                   HTTP 405
+PASS  GET /health                                        HTTP 200
+PASS  POST /items (valid)                                HTTP 201
+PASS  created item starts as open                        status=open
+PASS  create response hides the token hash               no 'ownerTokenHash'
+PASS  create response hides expiresAt                    no 'expiresAt'
+PASS  each item gets its own token                       ok
+PASS  POST /items (missing title)                        HTTP 400
+PASS  POST /items (bad type)                             HTTP 400
+PASS  POST /items (client-supplied token)                HTTP 400
+PASS  POST /items (invalid JSON)                         HTTP 400
+PASS  GET /items                                         HTTP 200
+PASS  list hides tokens                                  no 'ownerToken'
+PASS  GET /items?status=open                             HTTP 200
+PASS  GET /items?status=bogus                            HTTP 400
+PASS  GET /items/{id}                                    HTTP 200
+PASS  get hides tokens                                   no 'ownerToken'
+PASS  get hides expiresAt                                no 'expiresAt'
+PASS  PUT without token                                  HTTP 401
+PASS  PUT with a wrong token                             HTTP 403
+PASS  PUT with another item's token                      HTTP 403
+PASS  item untouched after rejected updates              status=open
+PASS  PUT with the owner token                           HTTP 200
+PASS  status is now claimed                              status=claimed
+PASS  update response hides the token hash               no 'ownerTokenHash'
+PASS  PUT with owner token (bad status)                  HTTP 400
+PASS  PUT cannot set ownerTokenHash                      HTTP 400
+PASS  PUT cannot set itemId                              HTTP 400
+PASS  update persisted                                   status=claimed
+PASS  DELETE without token                               HTTP 401
+PASS  DELETE with a wrong token                          HTTP 403
+PASS  DELETE with another item's token                   HTTP 403
+PASS  item survives rejected deletes                     HTTP 200
+PASS  DELETE with the owner token                        HTTP 200
+PASS  GET /items/{id} after delete                       HTTP 404
+PASS  DELETE again                                       HTTP 404
+PASS  GET /items/not-a-uuid                              HTTP 404
+PASS  GET /moderator without a key                       HTTP 401
+PASS  GET /moderator with a wrong key                    HTTP 403
+PASS  GET /moderator with the admin key                  HTTP 200
+PASS  DELETE with a wrong admin key                      HTTP 401
+PASS  DELETE with the admin key                          HTTP 200
+PASS  GET /nope                                          HTTP 404
+PASS  PATCH /items                                       HTTP 405
 
-passed: 22  failed: 0
+passed: 43  failed: 0
