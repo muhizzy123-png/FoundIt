@@ -34,8 +34,10 @@ set -euo pipefail
 
 MODE="${1:-all}"
 FLAG="${2:-}"
+# FOUNDIT_LIB=1 source scripts/deploy.sh   loads the helper functions only (used by test_resilience.sh)
+if [[ -n "${FOUNDIT_LIB:-}" ]]; then MODE=lib; FLAG=""; fi
 case "$MODE" in
-  all|backend|frontend) ;;
+  all|backend|frontend|lib) ;;
   cleanup)
     case "$FLAG" in ""|--yes|--dry-run) ;; *) echo "usage: bash scripts/deploy.sh cleanup [--yes|--dry-run]" >&2; exit 2 ;; esac ;;
   *) echo "usage: bash scripts/deploy.sh [all|backend|frontend|cleanup]" >&2; exit 2 ;;
