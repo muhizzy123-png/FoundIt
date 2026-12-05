@@ -4,6 +4,8 @@
 #   bash scripts/deploy.sh             backend, then frontend (fresh or reset lab account)
 #   bash scripts/deploy.sh backend     only the backend (DynamoDB, Lambda, Function URL)
 #   bash scripts/deploy.sh frontend    only the frontend (build, S3, CloudFront)
+#   bash scripts/deploy.sh cleanup     DELETE everything this script created (asks first)
+#   bash scripts/deploy.sh cleanup --dry-run   only list what cleanup would delete
 #
 # Backend (needs both AWS profiles):
 #   1. Create the DynamoDB table LostFoundItems if missing and turn on its TTL (IAM user profile).
@@ -31,9 +33,12 @@
 set -euo pipefail
 
 MODE="${1:-all}"
+FLAG="${2:-}"
 case "$MODE" in
   all|backend|frontend) ;;
-  *) echo "usage: bash scripts/deploy.sh [all|backend|frontend]" >&2; exit 2 ;;
+  cleanup)
+    case "$FLAG" in ""|--yes|--dry-run) ;; *) echo "usage: bash scripts/deploy.sh cleanup [--yes|--dry-run]" >&2; exit 2 ;; esac ;;
+  *) echo "usage: bash scripts/deploy.sh [all|backend|frontend|cleanup]" >&2; exit 2 ;;
 esac
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -54,6 +59,8 @@ CF_COMMENT="FoundIt frontend"                           # how the distribution i
 OAC_NAME="foundit-oac"
 CACHE_POLICY_ID="658327ea-f89d-4fab-a63d-7e88639e58f6"  # AWS managed policy "CachingOptimized"
 WAIT_MINUTES="${WAIT_MINUTES:-20}"                      # how long to wait for CloudFront
+PYBIN=""
+for c in python python3 py; do if command -v "$c" >/dev/null 2>&1; then PYBIN="$c"; break; fi; done
 
 # --- helpers --------------------------------------------------------------------------------------
 
@@ -451,6 +458,121 @@ deploy_frontend() {
   fi
 }
 
+# ====================================================================================================
+# Cleanup: delete everything this script created (run it AFTER the evidence and the demo video)
+# ====================================================================================================
+cleanup() {
+  local dry=0 yes=0
+  [[ "$FLAG" == "--dry-run" ]] && dry=1
+  [[ "$FLAG" == "--yes" ]] && yes=1
+
+  step "Checking credentials"
+  check_profile "$LAMBDA_PROFILE" "Start Lab and paste fresh CLI credentials"
+  check_profile "$DDB_PROFILE" "check its access key (aws configure --profile $DDB_PROFILE)"
+
+  local account_id suffix bucket dist_id oac_id
+  account_id="$(lam sts get-caller-identity --query Account --output text)"
+  suffix="$(printf '%s' "$account_id" | sha256sum | cut -c1-10)"
+  bucket="${FRONTEND_BUCKET:-foundit-web-$suffix}"
+  dist_id="$(lam cloudfront list-distributions \
+    --query "DistributionList.Items[?Comment=='$CF_COMMENT'].Id | [0]" --output text)"
+  [[ "$dist_id" == "None" ]] && dist_id=""
+  oac_id="$(lam cloudfront list-origin-access-controls \
+    --query "OriginAccessControlList.Items[?Name=='$OAC_NAME'].Id | [0]" --output text)"
+  [[ "$oac_id" == "None" ]] && oac_id=""
+
+  local has_bucket=0 has_function=0 has_table=0 has_logs=0
+  [[ "$(lam s3api list-buckets --query "length(Buckets[?Name=='$bucket'])" --output text)" != "0" ]] && has_bucket=1
+  if exists lam lambda get-function --function-name "$FUNCTION"; then has_function=1; fi
+  if exists ddb dynamodb describe-table --table-name "$TABLE"; then has_table=1; fi
+  [[ "$(MSYS_NO_PATHCONV=1 lam logs describe-log-groups --log-group-name-prefix "/aws/lambda/$FUNCTION" \
+    --query "length(logGroups)" --output text)" != "0" ]] && has_logs=1
+
+  step "Found in this account"
+  echo "CloudFront distribution : ${dist_id:-none}"
+  echo "CloudFront origin access: ${oac_id:-none}"
+  echo "S3 bucket               : $( ((has_bucket)) && echo "$bucket" || echo none)"
+  echo "Lambda + Function URL   : $( ((has_function)) && echo "$FUNCTION" || echo none)"
+  echo "DynamoDB table          : $( ((has_table)) && echo "$TABLE (all reports are deleted with it)" || echo none)"
+  echo "CloudWatch log group    : $( ((has_logs)) && echo "/aws/lambda/$FUNCTION" || echo none)"
+
+  if (( dry )); then
+    echo
+    echo "dry run: nothing was deleted."
+    return 0
+  fi
+  if (( yes == 0 )); then
+    echo
+    read -r -p 'This permanently deletes the resources above. Type "hapus" to continue: ' answer
+    [[ "$answer" == "hapus" ]] || fail "cancelled, nothing was deleted"
+  fi
+
+  # --- CloudFront: it must be disabled and fully deployed before it can be deleted ----------------
+  if [[ -n "$dist_id" ]]; then
+    step "CloudFront distribution"
+    local cfg etag disabled
+    cfg="$(lam cloudfront get-distribution-config --id "$dist_id")"
+    etag="$(printf '%s' "$cfg" | "$PYBIN" -c 'import json,sys; print(json.load(sys.stdin)["ETag"])')"
+    disabled="$(printf '%s' "$cfg" | "$PYBIN" -c 'import json,sys; d=json.load(sys.stdin)["DistributionConfig"]; d["Enabled"]=False; print(json.dumps(d))')"
+    if [[ "$(printf '%s' "$cfg" | "$PYBIN" -c 'import json,sys; print(json.load(sys.stdin)["DistributionConfig"]["Enabled"])')" == "True" ]]; then
+      lam cloudfront update-distribution --id "$dist_id" --if-match "$etag" --distribution-config "$disabled" >/dev/null
+      echo "distribution disabled, waiting until it is deployed (5-15 minutes)..."
+    fi
+    local deadline=$(( $(date +%s) + 30 * 60 )) status
+    while :; do
+      status="$(lam cloudfront get-distribution --id "$dist_id" --query Distribution.Status --output text)"
+      [[ "$status" == "Deployed" ]] && break
+      (( $(date +%s) < deadline )) || fail "CloudFront is still '$status'; rerun cleanup later"
+      echo "status: $status"
+      sleep 20
+    done
+    etag="$(lam cloudfront get-distribution-config --id "$dist_id" --query ETag --output text)"
+    lam cloudfront delete-distribution --id "$dist_id" --if-match "$etag"
+    echo "distribution deleted"
+  fi
+  if [[ -n "$oac_id" ]]; then
+    local oac_etag
+    oac_etag="$(lam cloudfront get-origin-access-control --id "$oac_id" --query ETag --output text)"
+    lam cloudfront delete-origin-access-control --id "$oac_id" --if-match "$oac_etag"
+    echo "origin access control deleted"
+  fi
+
+  # --- S3 -----------------------------------------------------------------------------------------
+  if (( has_bucket )); then
+    step "S3 bucket"
+    lam s3 rm "s3://$bucket" --recursive --only-show-errors
+    lam s3api delete-bucket --bucket "$bucket"
+    echo "bucket deleted"
+  fi
+
+  # --- Lambda, DynamoDB, logs ---------------------------------------------------------------------
+  if (( has_function )); then
+    step "Lambda"
+    if exists lam lambda get-function-url-config --function-name "$FUNCTION"; then
+      lam lambda delete-function-url-config --function-name "$FUNCTION"
+      echo "function url deleted"
+    fi
+    lam lambda delete-function --function-name "$FUNCTION"
+    echo "function deleted"
+  fi
+  if (( has_table )); then
+    step "DynamoDB table"
+    ddb dynamodb delete-table --table-name "$TABLE" >/dev/null
+    ddb dynamodb wait table-not-exists --table-name "$TABLE"
+    echo "table deleted"
+  fi
+  if (( has_logs )); then
+    step "CloudWatch log group"
+    MSYS_NO_PATHCONV=1 lam logs delete-log-group --log-group-name "/aws/lambda/$FUNCTION"
+    echo "log group deleted"
+  fi
+
+  rm -f frontend/.env.local
+  step "Done"
+  echo "All FoundIt resources were deleted. Rebuild them any time with: bash scripts/deploy.sh"
+}
+
 # --- run ----------------------------------------------------------------------------------------------
 if [[ "$MODE" == "all" || "$MODE" == "backend" ]]; then deploy_backend; fi
 if [[ "$MODE" == "all" || "$MODE" == "frontend" ]]; then deploy_frontend; fi
+if [[ "$MODE" == "cleanup" ]]; then cleanup; fi
