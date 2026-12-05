@@ -1,0 +1,46 @@
+FoundIt resilience tests against <FUNCTION_URL>
+scenario B makes the API fail for about a minute or two; the deployment is restored afterwards.
+Continue? (y/N) 
+==> Checking credentials
+profile default: ok
+profile iam: ok
+PASS  service is healthy before the tests                        HTTP 200
+
+=== A. Persistence ===============================================================
+PASS  A1 create a report                                         HTTP 201
+PASS  A2 report is readable                                      HTTP 200
+      redeploying the Lambda (new code upload and configuration, so new execution environments) ...
+PASS  A3 Lambda redeployed with deploy.sh backend                
+PASS  A4 function LastModified changed                           a new version is live
+PASS  A5 report still exists after the redeploy                  HTTP 200
+PASS  A6 data is identical after the redeploy                    title matches
+PASS  A7 owner token still works after the redeploy              HTTP 200
+PASS  A8 item is stored in DynamoDB                              found by itemId
+PASS  A9 only the token hash is stored                           contains 'ownerTokenHash'
+PASS  A10 plain owner token is not stored                        absent from the item
+PASS  A11 expiry is set for the TTL feature                      contains 'expiresAt'
+
+=== B. Failure: the database becomes unavailable ==================================
+      pointing the Lambda at a table that does not exist ...
+PASS  B1 /health reports the failure                             HTTP 500
+PASS  B2 /health says status error                               contains 'error'
+PASS  B3 /health leaks no internals                              no internals in the body
+PASS  B4 GET /items fails with a server error                    HTTP 500
+PASS  B5 GET /items returns the generic message                  contains 'internal server error'
+PASS  B6 GET /items leaks no internals                           no internals in the body
+PASS  B7 POST /items fails with a server error                   HTTP 500
+PASS  B8 invalid input is still rejected (no database needed)    HTTP 400
+PASS  B9 unknown routes still answer                             HTTP 404
+PASS  B10 the error is recorded in CloudWatch Logs               2 event(s)
+
+=== C. Recovery ===============================================================
+      restoring with deploy.sh backend ...
+PASS  C1 deploy.sh backend restores the service                  92 seconds
+PASS  C2 /health is healthy again                                HTTP 200
+PASS  C3 data written before the failure is intact               HTTP 200
+PASS  C4 the earlier update survived too                         status=claimed
+PASS  C5 writes work again                                       HTTP 201
+PASS  C6 cleanup: delete the persistence test report             HTTP 200
+PASS  C7 cleanup: delete the recovery test report                HTTP 200
+
+passed: 29  failed: 0

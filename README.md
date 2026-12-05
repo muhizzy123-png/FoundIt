@@ -145,7 +145,8 @@ kampus-lostfound-aws/
 │   ├── architecture.drawio
 │   ├── design-brief.md
 │   ├── design-brief.pdf
-│   └── evidence-api-test.txt
+│   ├── evidence-api-test.txt
+│   └── evidence-resilience.txt
 ├── lambda/
 │   └── handler.py              API: CRUD, otorisasi, moderator, kedaluwarsa
 ├── events/                     contoh event untuk tab Test di console Lambda
@@ -155,6 +156,7 @@ kampus-lostfound-aws/
 ├── scripts/
 │   ├── deploy.sh               deploy backend dan frontend (idempoten), serta cleanup
 │   ├── test_api.sh             uji seluruh endpoint
+│   ├── test_resilience.sh      uji persistensi dan failure/recovery
 │   └── load_env.sh             membaca .env
 ├── frontend/                   aplikasi web FoundIt (React + Vite + TypeScript + Tailwind)
 │   ├── package.json
@@ -246,10 +248,22 @@ Cleanup tidak dapat dibatalkan. Lakukan **setelah** bukti dan video selesai, kar
 | Uji | Cara menjalankan | Cakupan |
 |---|---|---|
 | API end-to-end | `bash scripts/test_api.sh <FUNCTION_URL>` | 43 pengecekan: CRUD, validasi input (`400`), owner token (`401`/`403`), field yang tidak boleh bocor (`ownerTokenHash`, `expiresAt`), kunci moderator (`401`/`403`/`200`), routing (`404`/`405`), dan persistensi hasil update (baca ulang setelah tulis). Item uji dibuat lalu dihapus. |
+| Persistensi dan failure/recovery | `bash scripts/test_resilience.sh` | 29 pengecekan dalam tiga skenario, lihat di bawah. **API sengaja dibuat gagal sekitar 2 menit**, lalu dipulihkan otomatis. |
 | Unit frontend | `cd frontend && npm test` | 9 tes: filter, format waktu, penyimpanan token. |
 | Build frontend | `cd frontend && npm run build` | Pemeriksaan tipe TypeScript dan build produksi. |
 
-Hasil uji API terakhir disimpan di `docs/evidence-api-test.txt` (URL diganti `<FUNCTION_URL>`).
+Hasil uji disimpan di `docs/evidence-api-test.txt` (API, 43 pengecekan) dan `docs/evidence-resilience.txt` (persistensi dan failure/recovery, 29 pengecekan). URL pada keduanya diganti `<FUNCTION_URL>`.
+
+### Persistensi dan failure/recovery
+`scripts/test_resilience.sh` menguji deployment yang sedang berjalan, dengan pengaman yang memulihkan layanan bila skrip terhenti:
+
+| Skenario | Yang diuji | Hasil |
+|---|---|---|
+| **A. Persistensi** | Laporan dibuat, lalu Lambda **di-deploy ulang** (lingkungan eksekusi baru). Data harus sama, token pemilik masih berlaku, item ada di DynamoDB, hanya hash token yang tersimpan (token asli tidak), dan `expiresAt` terisi untuk TTL. | A1 sampai A11 lulus |
+| **B. Failure** | Lambda diarahkan ke tabel yang tidak ada. API menjawab `500` generik tanpa membocorkan detail (traceback, ARN, nama tabel). Input tidak valid tetap `400` dan route asing tetap `404` karena tidak butuh database. Error tercatat di CloudWatch Logs. | B1 sampai B10 lulus |
+| **C. Recovery** | `deploy.sh backend` memulihkan layanan (sekitar 1,5 menit). Data yang ditulis sebelum kegagalan utuh, dan penulisan baru berjalan lagi. | C1 sampai C7 lulus |
+
+Pemulihan memakai skrip yang sama dengan deployment awal, sehingga pemulihan setelah kegagalan dan setelah lab di-reset adalah prosedur yang sama (satu perintah).
 
 ### Bukti setup AWS
 
@@ -267,6 +281,8 @@ Catatan:
 | Uji koneksi end-to-end: `GET /health` mengembalikan `{"status":"ok","table":"LostFoundItems"}` | `screenshots/curl-health.png` |
 | Log eksekusi Lambda (`START`, `END`, `REPORT`) lewat `aws logs tail` | `screenshots/logs-tail.png` |
 | Uji end-to-end CRUD versi awal (22 pengecekan, semua lulus) | `screenshots/crud-test.png` |
+| Uji API terbaru (43 pengecekan, semua lulus) | `docs/evidence-api-test.txt` |
+| Uji persistensi dan failure/recovery (29 pengecekan, semua lulus) | `docs/evidence-resilience.txt` |
 
 Rantai yang terbukti: Browser -> CloudFront -> S3 (frontend), dan Browser -> Lambda Function URL -> Lambda (LabRole) -> DynamoDB, plus CloudWatch Logs.
 
@@ -302,7 +318,8 @@ Mode moderator: buka `<alamat-app>/#moderator` dan masukkan `ADMIN_KEY`. Kunci d
 - [x] Frontend web (React + Vite + TypeScript + Tailwind)
 - [x] Hosting frontend (S3 privat + CloudFront) dan CORS dikunci
 - [x] Deploy dan cleanup satu skrip (`scripts/deploy.sh`)
-- [ ] Bukti pengujian final, video demo, dan cleanup resource (setelah bukti selesai)
+- [x] Uji persistensi dan failure/recovery (`scripts/test_resilience.sh`)
+- [ ] Screenshot final, video demo, dan cleanup resource (cleanup paling akhir, setelah bukti dan video selesai)
 
 ## 12. Keterbatasan
 - Memakai AWS Learner Lab, sehingga resource mengikuti batas sesi lab. Setelah lab di-reset, semua resource (dan data) hilang, tetapi dapat dibangun ulang dengan `bash scripts/deploy.sh`.
