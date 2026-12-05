@@ -1,31 +1,33 @@
 # Design Brief: FoundIt (Kampus Lost & Found, AWS Serverless)
 
 **Nama / NIM:** Muhammad Izzuddin Prakoso / 24/537712/TK/59618
-**Track:** C, Serverless (Lambda Function URL + Lambda + DynamoDB)
+**Track:** C, Serverless (S3 + CloudFront, Lambda Function URL, Lambda, DynamoDB)
 
 ## 1. Use Case
 Barang yang hilang di lingkungan kampus sering tidak kembali ke pemiliknya karena tidak ada
 tempat terpusat untuk melapor atau mencari. Laporan biasanya tersebar di grup chat dan papan
 pengumuman, sehingga sulit dicari dan cepat tenggelam.
 
-FoundIt menyediakan REST API sederhana agar mahasiswa dapat:
-- melaporkan barang yang hilang,
-- melaporkan barang yang ditemukan,
-- mencari dan melihat daftar laporan,
-- menandai barang sebagai sudah diklaim, atau menghapus laporan.
+FoundIt adalah aplikasi web tanpa akun agar mahasiswa dapat:
+- melaporkan barang yang hilang atau ditemukan,
+- mencari dan menyaring daftar laporan,
+- menandai barang sebagai sudah diklaim, mengubah, atau menghapus laporan miliknya,
+dengan moderator sebagai jalan keluar bila pelapor kehilangan token, dan kedaluwarsa otomatis untuk laporan lama.
 
 ## 2. Arsitektur
-Alur request:
+Dua alur:
 
-Client (Postman/curl) -> Lambda Function URL -> Lambda -> DynamoDB -> response JSON
+- **Halaman web:** Browser -> CloudFront (HTTPS) -> S3 (bucket privat)
+- **API:** Browser -> Lambda Function URL (HTTPS) -> Lambda -> DynamoDB, dengan log ke CloudWatch
 
 | Komponen | Peran |
 |---|---|
-| Lambda Function URL | Endpoint HTTPS publik yang langsung memanggil Lambda; routing `/items` dilakukan di kode Lambda |
-| AWS Lambda (Python) | Menjalankan logika CRUD dan validasi input |
-| DynamoDB `LostFoundItems` | Menyimpan data laporan (mode on-demand) |
-| IAM `LabRole` | Execution role Lambda untuk membaca/menulis DynamoDB dan menulis log |
-| CloudWatch Logs | Menyimpan log eksekusi Lambda untuk debugging |
+| S3 + CloudFront | Menyajikan frontend statis (React) lewat HTTPS. Bucket privat, hanya CloudFront yang boleh membaca (OAC). |
+| Lambda Function URL | Endpoint HTTPS publik yang langsung memanggil Lambda, CORS dikunci ke situs CloudFront. Routing dilakukan di kode Lambda. |
+| AWS Lambda (Python 3.12) | Logika CRUD, validasi input, dan otorisasi. |
+| DynamoDB `LostFoundItems` | Menyimpan laporan (on-demand), dengan TTL pada `expiresAt`. |
+| IAM `LabRole` | Execution role Lambda untuk DynamoDB dan CloudWatch Logs. |
+| CloudWatch Logs | Log eksekusi Lambda untuk debugging. |
 
 Filter data dilakukan di Lambda setelah `Scan`, sehingga cocok untuk skala kecil (ratusan item).
 
@@ -38,48 +40,40 @@ Diagram sumber (dapat diedit di draw.io): `docs/architecture.drawio`.
 | Atribut | Tipe | Keterangan |
 |---|---|---|
 | `itemId` | String (partition key) | UUID, dibuat oleh Lambda |
-| `title` | String | Nama barang |
-| `description` | String | Ciri-ciri barang |
+| `title`, `description` | String | Nama dan ciri-ciri barang |
 | `type` | String | `lost` atau `found` |
 | `location` | String | Lokasi hilang / ditemukan |
-| `contact` | String | Kontak pelapor |
+| `contact` | String | Kontak pelapor atau titik serah |
 | `status` | String | `open` atau `claimed` |
-| `createdAt` | String | Timestamp ISO 8601 |
+| `createdAt`, `updatedAt` | String | Timestamp ISO 8601 |
 
-## 4. Endpoint CRUD
+Atribut internal yang tidak pernah dikembalikan API: `ownerTokenHash` dan `expiresAt` (TTL).
 
-| Operasi | Method | Path | Deskripsi |
-|---|---|---|---|
-| Create | POST | `/items` | Buat laporan baru, status awal `open` |
-| Read | GET | `/items` | Daftar semua barang, filter `?status=open\|claimed` dan `?type=lost\|found` |
-| Read | GET | `/items/{id}` | Detail satu barang |
-| Update | PUT | `/items/{id}` | Ubah data atau tandai `claimed` |
-| Delete | DELETE | `/items/{id}` | Hapus laporan |
+## 4. Endpoint
 
-Format request/response menggunakan JSON. Kode status: 200 (OK), 201 (dibuat),
-400 (input tidak valid), 404 (tidak ditemukan), 405 (method tidak diizinkan),
-413 (body terlalu besar), 500 (error server). Endpoint tambahan `GET /health` menguji koneksi Lambda ke DynamoDB.
+| Method | Path | Deskripsi |
+|---|---|---|
+| POST | `/items` | Buat laporan, respons memuat `ownerToken` (hanya sekali) |
+| GET | `/items`, `/items/{id}` | Daftar (filter `status`, `type`) dan detail |
+| PUT, DELETE | `/items/{id}` | Ubah atau hapus, perlu `X-Owner-Token` (atau `X-Admin-Key` untuk moderator) |
+| GET | `/health`, `/moderator` | Uji koneksi ke DynamoDB, dan periksa kunci moderator |
 
-Aturan input: `title`, `type`, `location`, `contact` wajib saat membuat laporan; `type` hanya `lost` atau `found`;
-`status` hanya `open` atau `claimed`; `PUT` bersifat partial update; `itemId`, `createdAt`, `updatedAt` diatur server.
-
-**Status implementasi:** kelima operasi CRUD sudah berjalan di AWS dan lulus 22 pengecekan uji
-end-to-end (`scripts/test_api.sh`, hasil di `docs/evidence-api-test.txt`).
+Format JSON. Kode status: 200, 201, 400 (input tidak valid), 401 (token tidak dikirim), 403 (token salah),
+404, 405, 413, 500.
 
 ## 5. IAM dan Security
-- Lambda menggunakan **LabRole** sebagai execution role, karena Learner Lab tidak mengizinkan
-  pembuatan role baru. Role ini memberi akses ke DynamoDB dan CloudWatch Logs.
-- Akses DynamoDB hanya lewat Lambda, tabel tidak diekspos langsung ke publik.
-- Input divalidasi di Lambda (field wajib, nilai `type` dan `status` hanya yang diizinkan).
-- Tidak ada credential atau access key di repository; `.gitignore` memblokir file sensitif.
-- Function URL diakses lewat HTTPS dan bersifat publik (`AuthType NONE`), sehingga validasi input di Lambda menjadi penjaga utama.
-- API Gateway tidak digunakan karena ditolak di Learner Lab (`apigateway:POST`).
+- **Owner token:** diberikan sekali saat melapor, hanya hash SHA-256 yang disimpan (dibandingkan waktu konstan). Mengubah atau menghapus tanpa token yang cocok ditolak (401/403).
+- **Moderator:** `ADMIN_KEY` sebagai environment variable Lambda, tidak ada di repository.
+- **S3 privat** (Block Public Access, hanya distribusi CloudFront yang boleh membaca), **HTTPS** di seluruh jalur, dan **CORS** dikunci ke situs.
+- Input divalidasi di Lambda (field wajib, nilai yang diizinkan, batas panjang, batas body 10 KB, field read-only ditolak).
+- Lambda memakai **LabRole** (Learner Lab tidak mengizinkan membuat role). Tabel tidak diekspos langsung. Tidak ada credential di repository.
+- API Gateway tidak digunakan karena ditolak di Learner Lab (`apigateway:POST`), sehingga Function URL menjadi entry point publik dan validasi di Lambda menjadi penjaga utama. Belum ada rate limiting.
 
-## 6. Rencana Deployment
-1. Buat tabel DynamoDB `LostFoundItems` (partition key `itemId`, on-demand).
-2. Buat fungsi Lambda dengan execution role LabRole, lalu upload `lambda/handler.py`.
-3. Aktifkan Function URL (`AuthType NONE`) pada fungsi Lambda, dan implementasikan routing sesuai tabel endpoint di kode Lambda.
-4. Catat Function URL dari konfigurasi Lambda.
-5. Uji dengan curl/Postman dan simpan bukti di `screenshots/`.
+## 6. Deployment
+Satu skrip idempoten, `bash scripts/deploy.sh` (opsi `backend` atau `frontend` untuk deploy sebagian):
+tabel DynamoDB dan TTL, Lambda dengan LabRole, Function URL, lalu build frontend, bucket S3 privat, dan CloudFront.
+`bash scripts/deploy.sh cleanup` menghapus semuanya setelah bukti dan demo selesai.
+Idempoten penting karena resource lab dapat hilang saat sesi di-reset.
 
-Seluruh langkah dapat diulang dengan `bash scripts/deploy.sh` (idempoten), berguna karena resource lab dapat hilang saat sesi di-reset.
+**Status implementasi:** seluruh fitur berjalan di AWS. Uji end-to-end `scripts/test_api.sh` (43 pengecekan:
+CRUD, validasi, otorisasi, kebocoran data, moderator) dan hasilnya di `docs/evidence-api-test.txt`.
