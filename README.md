@@ -4,6 +4,7 @@ Aplikasi web serverless di AWS untuk melaporkan dan mencari barang hilang atau d
 
 - **Nama / NIM:** Muhammad Izzuddin Prakoso / 24/537712/TK/59618
 - **Track:** C, Serverless (S3 + CloudFront, Lambda Function URL, Lambda, DynamoDB)
+- **Video demo:** [Google Drive](https://drive.google.com/file/d/1tCdBLhvyIZKEHURQZiqbBpP9cB1l1X-m/view?usp=sharing)
 
 Isi: [1. Latar belakang](#1-latar-belakang--fitur) · [2. Arsitektur](#2-arsitektur-as-built) · [3. Data](#3-data-entity-item) · [4. API](#4-api-endpoints) · [5. Security](#5-security--iam) · [6. Struktur repo](#6-struktur-repository) · [7. Deployment](#7-deployment) · [8. Cleanup](#8-cleanup) · [9. Pengujian & bukti](#9-pengujian--bukti) · [10. Frontend](#10-frontend) · [11. Progress](#11-progress) · [12. Keterbatasan](#12-keterbatasan)
 
@@ -371,6 +372,8 @@ Mode moderator: buka `<alamat-app>/#moderator` dan masukkan `ADMIN_KEY`. Kunci d
 - [x] Hosting frontend (S3 privat + CloudFront) dan CORS dikunci
 - [x] Deploy dan cleanup satu skrip (`scripts/deploy.sh`)
 - [x] Uji persistensi dan failure/recovery (`scripts/test_resilience.sh`)
+- [x] Screenshot bukti deployment, aplikasi, dan pengujian (`screenshots/week-14/`)
+- [x] Video demo (tautan di bagian atas)
 
 ## 12. Keterbatasan
 - Memakai AWS Learner Lab, sehingga resource mengikuti batas sesi lab. Setelah lab di-reset, semua resource (dan data) hilang, tetapi dapat dibangun ulang dengan `bash scripts/deploy.sh`.
