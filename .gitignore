@@ -22,6 +22,9 @@ package/
 build/
 dist/
 
+# --- Node.js (frontend) ---
+node_modules/
+
 # --- Editor / OS ---
 .vscode/
 .idea/
