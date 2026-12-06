@@ -1,4 +1,4 @@
-# --- Credentials & secrets (PENTING) ---
+# --- Credentials & secrets ---
 .env
 .env.*
 *.pem
@@ -21,9 +21,6 @@ env/
 package/
 build/
 dist/
-
-# --- Node.js (hapus kalau pakai Python) ---
-node_modules/
 
 # --- Editor / OS ---
 .vscode/
