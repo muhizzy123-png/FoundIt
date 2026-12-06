@@ -230,7 +230,7 @@ Contoh event untuk tab Test di console Lambda ada di folder `events/` (`health.j
 
 ## 8. Cleanup
 
-Setelah pengambilan bukti dan rekaman video selesai, hapus seluruh resource agar tidak ada yang tersisa:
+Untuk menghapus seluruh resource yang dibuat oleh `deploy.sh` dan tidak meninggalkan sisa di akun:
 
 ```bash
 bash scripts/deploy.sh cleanup --dry-run   # hanya menampilkan apa yang ditemukan
@@ -239,7 +239,7 @@ bash scripts/deploy.sh cleanup             # menghapus, setelah meminta ketik "h
 
 Yang dihapus: distribusi CloudFront (dinonaktifkan dulu, lalu dihapus setelah status `Deployed`, 5 sampai 15 menit) beserta origin access control, bucket S3 (isinya dikosongkan lebih dulu), fungsi Lambda beserta Function URL-nya, tabel DynamoDB `LostFoundItems` (**seluruh laporan ikut terhapus**), dan log group CloudWatch `/aws/lambda/LostFoundHandler`. File `frontend/.env.local` lokal juga dihapus.
 
-Cleanup tidak dapat dibatalkan. Lakukan **setelah** bukti dan video selesai, karena setelahnya situs tidak lagi dapat diakses. Untuk membangun ulang, jalankan `bash scripts/deploy.sh`. Profil `default` dan `iam` perlu aktif (credential lab belum kedaluwarsa), dan akhiri lab (End Lab) setelah cleanup selesai.
+Cleanup bersifat permanen: seluruh data hilang dan situs tidak lagi dapat diakses. Untuk membangun ulang, jalankan `bash scripts/deploy.sh`. Kedua profile AWS (`default` dan `iam`) harus aktif (credential lab belum kedaluwarsa). Setelah cleanup selesai, sesi lab dapat diakhiri (End Lab).
 
 ## 9. Pengujian & Bukti
 
@@ -268,8 +268,8 @@ Pemulihan memakai skrip yang sama dengan deployment awal, sehingga pemulihan set
 ### Bukti setup AWS
 
 Catatan:
-- Screenshot di repository ini disamarkan (ID akun AWS dan Function URL ditutup kotak hitam). Versi asli dikirim langsung ke dosen.
-- Sebagian screenshot (Week 12) diambil pada sesi lab sebelumnya. Lab kemudian di-reset sehingga akun AWS, ID akun, dan Function URL berganti, dan seluruh resource dibangun ulang dengan `scripts/deploy.sh`.
+- Screenshot di repository ini disamarkan (ID akun AWS dan Function URL ditutup kotak hitam) karena repository bersifat publik.
+- Sebagian screenshot diambil pada sesi lab sebelumnya. Setelah lab di-reset, akun AWS, ID akun, dan Function URL berganti dan seluruh resource dibangun ulang dengan `scripts/deploy.sh`. Hasil uji terbaru (`docs/evidence-api-test.txt` dan `docs/evidence-resilience.txt`) berasal dari deployment yang baru.
 
 | Bukti | File |
 |---|---|
@@ -319,7 +319,6 @@ Mode moderator: buka `<alamat-app>/#moderator` dan masukkan `ADMIN_KEY`. Kunci d
 - [x] Hosting frontend (S3 privat + CloudFront) dan CORS dikunci
 - [x] Deploy dan cleanup satu skrip (`scripts/deploy.sh`)
 - [x] Uji persistensi dan failure/recovery (`scripts/test_resilience.sh`)
-- [ ] Screenshot final, video demo, dan cleanup resource (cleanup paling akhir, setelah bukti dan video selesai)
 
 ## 12. Keterbatasan
 - Memakai AWS Learner Lab, sehingga resource mengikuti batas sesi lab. Setelah lab di-reset, semua resource (dan data) hilang, tetapi dapat dibangun ulang dengan `bash scripts/deploy.sh`.

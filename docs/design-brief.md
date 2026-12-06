@@ -72,7 +72,7 @@ Format JSON. Kode status: 200, 201, 400 (input tidak valid), 401 (token tidak di
 ## 6. Deployment
 Satu skrip idempoten, `bash scripts/deploy.sh` (opsi `backend` atau `frontend` untuk deploy sebagian):
 tabel DynamoDB dan TTL, Lambda dengan LabRole, Function URL, lalu build frontend, bucket S3 privat, dan CloudFront.
-`bash scripts/deploy.sh cleanup` menghapus semuanya setelah bukti dan demo selesai.
+`bash scripts/deploy.sh cleanup` menghapus seluruh resource yang dibuat.
 Idempoten penting karena resource lab dapat hilang saat sesi di-reset.
 
 **Status implementasi:** seluruh fitur berjalan di AWS. Uji end-to-end `scripts/test_api.sh` (43 pengecekan:
