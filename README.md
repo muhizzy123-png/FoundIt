@@ -191,6 +191,8 @@ kampus-lostfound-aws/
 │           ├── format.ts
 │           └── lib.test.ts
 └── screenshots/                bukti setup dan pengujian AWS (disamarkan)
+    ├── week-12/                setup awal: tabel, Lambda, Function URL, log, uji CRUD
+    └── week-14/                deployment final: aplikasi, S3, CloudFront, Lambda, DynamoDB, CloudWatch, pengujian
 ```
 
 ## 7. Deployment
@@ -265,24 +267,74 @@ Hasil uji disimpan di `docs/evidence-api-test.txt` (API, 43 pengecekan) dan `doc
 
 Pemulihan memakai skrip yang sama dengan deployment awal, sehingga pemulihan setelah kegagalan dan setelah lab di-reset adalah prosedur yang sama (satu perintah).
 
-### Bukti setup AWS
+### Bukti deployment dan aplikasi
 
 Catatan:
-- Screenshot di repository ini disamarkan (ID akun AWS dan Function URL ditutup kotak hitam) karena repository bersifat publik.
-- Sebagian screenshot diambil pada sesi lab sebelumnya. Setelah lab di-reset, akun AWS, ID akun, dan Function URL berganti dan seluruh resource dibangun ulang dengan `scripts/deploy.sh`. Hasil uji terbaru (`docs/evidence-api-test.txt` dan `docs/evidence-resilience.txt`) berasal dari deployment yang baru.
+- Screenshot di repository ini disamarkan (ID akun AWS, Function URL, dan token contoh ditutup kotak hitam) karena repository bersifat publik.
+- Folder `screenshots/week-14/` (bernomor 01 sampai 30) berasal dari deployment terbaru. Hasil uji (`docs/evidence-api-test.txt` dan `docs/evidence-resilience.txt`) berasal dari deployment yang sama. Folder `screenshots/week-12/` (bagian "Bukti setup awal") diambil pada sesi lab sebelumnya; setelah lab di-reset, akun AWS, ID akun, dan Function URL berganti dan seluruh resource dibangun ulang dengan `scripts/deploy.sh`.
+
+**Deployment**
 
 | Bukti | File |
 |---|---|
-| Tabel DynamoDB `LostFoundItems` berstatus Active (partition key `itemId`, on-demand) | `screenshots/dynamodb-table.png` |
-| Fungsi Lambda `LostFoundHandler` dan Function URL | `screenshots/lambda-function-url.png` |
-| Environment variable `TABLE_NAME` = `LostFoundItems` | `screenshots/lambda-env.png` |
-| Execution role Lambda = `LabRole` | `screenshots/lambda-labrole.png` |
-| Log group CloudWatch `/aws/lambda/LostFoundHandler` | `screenshots/cloudwatch-logs.png` |
-| Uji koneksi end-to-end: `GET /health` mengembalikan `{"status":"ok","table":"LostFoundItems"}` | `screenshots/curl-health.png` |
-| Log eksekusi Lambda (`START`, `END`, `REPORT`) lewat `aws logs tail` | `screenshots/logs-tail.png` |
-| Uji end-to-end CRUD versi awal (22 pengecekan, semua lulus) | `screenshots/crud-test.png` |
-| Uji API terbaru (43 pengecekan, semua lulus) | `docs/evidence-api-test.txt` |
-| Uji persistensi dan failure/recovery (29 pengecekan, semua lulus) | `docs/evidence-resilience.txt` |
+| Hasil `deploy.sh`: tabel dan TTL, Lambda, Function URL, build, bucket S3 privat, CloudFront, dan bucket policy | `screenshots/week-14/01-terminal-deploy-proses.png` |
+| Akhir `deploy.sh`: alamat situs dan pengecekan CORS (preflight 200) | `screenshots/week-14/02-terminal-deploy-hasil.png` |
+
+**Aplikasi**
+
+| Bukti | File |
+|---|---|
+| Daftar laporan dengan filter bawaan (masih terbuka) | `screenshots/week-14/03-app-daftar-semua-laporan.png` |
+| Filter jenis: hilang | `screenshots/week-14/04-app-filter-hilang.png` |
+| Filter jenis: ditemukan | `screenshots/week-14/05-app-filter-ditemukan.png` |
+| Filter status: sudah diklaim | `screenshots/week-14/06-app-filter-sudah-diklaim.png` |
+| Pencarian kata kunci | `screenshots/week-14/07-app-pencarian-kunci.png` |
+| Form lapor barang (jenis, nama, lokasi, kontak atau titik serah, ciri-ciri) | `screenshots/week-14/08-app-form-lapor-barang.png` |
+| Token pemilik yang hanya tampil sekali (token ditutup) | `screenshots/week-14/09-app-dialog-token-pemilik.png` |
+| Detail laporan milik sendiri: tandai diklaim, ubah, hapus | `screenshots/week-14/10-app-detail-laporan-milik-sendiri.png` |
+| Detail laporan orang lain: tombol "Saya pembuat laporan ini" | `screenshots/week-14/11-app-detail-laporan-orang-lain.png` |
+| Token yang salah ditolak server | `screenshots/week-14/12-app-token-salah-ditolak.png` |
+| Mode moderator aktif (lencana "Moderator") | `screenshots/week-14/13-app-mode-moderator-aktif.png` |
+| Tampilan mobile | `screenshots/week-14/14-app-tampilan-mobile.png` |
+
+**Infrastruktur di AWS Console**
+
+| Bukti | File |
+|---|---|
+| Isi bucket S3 (`index.html`, `favicon.svg`, `assets/`) | `screenshots/week-14/15-s3-isi-bucket.png` |
+| Block all public access: On | `screenshots/week-14/16-s3-block-public-access.png` |
+| Bucket policy yang hanya mengizinkan distribusi CloudFront (OAC) | `screenshots/week-14/17-s3-bucket-policy-oac.png` |
+| Origin distribusi CloudFront: bucket S3 dengan origin access control | `screenshots/week-14/18-cloudfront-origin-s3-oac.png` |
+| Behavior: Redirect HTTP to HTTPS, cache policy CachingOptimized | `screenshots/week-14/19-cloudfront-behavior-redirect-https.png` |
+| Lambda: runtime Python 3.12 dan handler | `screenshots/week-14/20-lambda-runtime-python312.png` |
+| Lambda: execution role `LabRole` | `screenshots/week-14/21-lambda-execution-role-labrole.png` |
+| Function URL (Auth type NONE) dan CORS: hanya situs CloudFront dan localhost | `screenshots/week-14/22-lambda-function-url-cors.png` |
+| DynamoDB: tabel `LostFoundItems` Active, on-demand, partition key `itemId` | `screenshots/week-14/23-dynamodb-tabel-overview.png` |
+| DynamoDB: TTL aktif pada atribut `expiresAt` | `screenshots/week-14/24-dynamodb-ttl-expiresat.png` |
+| DynamoDB: item dengan `ownerTokenHash` dan `expiresAt` (token asli tidak disimpan) | `screenshots/week-14/25-dynamodb-item-ownertokenhash.png` |
+| CloudWatch: log eksekusi normal (`START`, `END`, `REPORT`) | `screenshots/week-14/26-cloudwatch-log-normal.png` |
+| CloudWatch: error saat uji kegagalan (`unhandled error: ResourceNotFoundException`) | `screenshots/week-14/27-cloudwatch-log-error-uji-kegagalan.png` |
+
+**Pengujian**
+
+| Bukti | File |
+|---|---|
+| Uji API: 43 pengecekan, semua lulus | `screenshots/week-14/28-terminal-test-api-43-pass.png`, `docs/evidence-api-test.txt` |
+| Uji persistensi dan failure/recovery: 29 pengecekan, semua lulus | `screenshots/week-14/29-terminal-test-resilience-29-pass.png`, `docs/evidence-resilience.txt` |
+| Uji unit frontend: 9 tes lulus | `screenshots/week-14/30-terminal-test-unit-frontend-9-pass.png` |
+
+**Bukti setup awal (`screenshots/week-12/`, sesi lab sebelumnya)**
+
+| Bukti | File |
+|---|---|
+| Tabel DynamoDB `LostFoundItems` berstatus Active (partition key `itemId`, on-demand) | `screenshots/week-12/dynamodb-table.png` |
+| Fungsi Lambda `LostFoundHandler` dan Function URL | `screenshots/week-12/lambda-function-url.png` |
+| Environment variable `TABLE_NAME` = `LostFoundItems` | `screenshots/week-12/lambda-env.png` |
+| Execution role Lambda = `LabRole` | `screenshots/week-12/lambda-labrole.png` |
+| Log group CloudWatch `/aws/lambda/LostFoundHandler` | `screenshots/week-12/cloudwatch-logs.png` |
+| Uji koneksi end-to-end: `GET /health` mengembalikan `{"status":"ok","table":"LostFoundItems"}` | `screenshots/week-12/curl-health.png` |
+| Log eksekusi Lambda (`START`, `END`, `REPORT`) lewat `aws logs tail` | `screenshots/week-12/logs-tail.png` |
+| Uji end-to-end CRUD versi awal (22 pengecekan, semua lulus) | `screenshots/week-12/crud-test.png` |
 
 Rantai yang terbukti: Browser -> CloudFront -> S3 (frontend), dan Browser -> Lambda Function URL -> Lambda (LabRole) -> DynamoDB, plus CloudWatch Logs.
 
